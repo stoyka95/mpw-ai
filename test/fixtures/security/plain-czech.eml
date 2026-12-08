@@ -1,0 +1,17 @@
+Authentication-Results: mx.example.test; spf=pass smtp.mailfrom=jan@firma.test; dkim=pass header.d=firma.test; dmarc=pass header.from=firma.test
+From: =?UTF-8?B?SmFuIE5vdsOhaw==?= <jan@firma.test>
+To: user@example.test
+Subject: =?UTF-8?B?RmFrdHVyYSB6YSBsaXN0b3BhZA==?=
+Date: Mon, 07 Dec 2026 12:00:00 +0100
+Message-ID: <plain-001@firma.test>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Dobrý den,
+
+posílám fakturu za listopad. Splatnost je 15. 12. 2026.
+Detaily najdete na https://portal.firma.test/faktury/2026-11?session=abc123.
+
+S pozdravem
+Jan Novák

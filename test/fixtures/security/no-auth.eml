@@ -1,0 +1,11 @@
+From: Alice <alice@example.test>
+To: user@example.test
+Subject: Hello
+Date: Mon, 07 Dec 2026 12:00:00 +0000
+Message-ID: <no-auth-001@example.test>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+Hi,
+
+just checking in.

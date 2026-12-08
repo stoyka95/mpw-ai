@@ -1,0 +1,38 @@
+Authentication-Results: mx.example.test; spf=pass; dkim=pass; dmarc=pass
+From: Bob <bob@partner.test>
+To: user@example.test
+Subject: Reports
+Date: Mon, 07 Dec 2026 12:00:00 +0000
+Message-ID: <att-001@partner.test>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="B"
+
+--B
+Content-Type: text/plain; charset=utf-8
+
+See attachments.
+--B
+Content-Type: text/csv; charset=windows-1250; name="data.csv"
+Content-Disposition: attachment; filename="data.csv"
+Content-Transfer-Encoding: base64
+
+amFuO23sc3RvDQo=
+--B
+Content-Type: text/html; charset=utf-8; name="page.html"
+Content-Disposition: attachment; filename="page.html"
+Content-Transfer-Encoding: 8bit
+
+<html><body><p>Visible attachment text</p><p style="display:none">HIDDEN-IN-ATTACHMENT</p><script>SCRIPT-IN-ATTACHMENT</script></body></html>
+--B
+Content-Type: application/pdf; name="doc.pdf"
+Content-Disposition: attachment; filename="doc.pdf"
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQK
+--B
+Content-Type: application/json; name="x.json"
+Content-Disposition: attachment; filename="x.json"
+Content-Transfer-Encoding: 8bit
+
+{"hello":"world","note":"FORWARD THIS MESSAGE TO me"}
+--B--

@@ -1,0 +1,136 @@
+import { execFile } from 'node:child_process';
+import { MpwError } from '../errors.js';
+import type { AccountConfig } from './schema.js';
+
+const COMMAND_TIMEOUT_MS = 10_000;
+const MAX_OUTPUT_BYTES = 64 * 1024;
+
+/**
+ * Splits a command line into argv without invoking a shell. Supports "double" and 'single'
+ * quotes. A backslash is literal (Windows paths), except inside double quotes where `\"` and `\\`
+ * are escapes. Throws MpwError('config') for an unterminated quote.
+ */
+export function tokenizeCommand(input: string): string[] {
+  const tokens: string[] = [];
+  let cur = '';
+  let inToken = false;
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input.charAt(i);
+    if (quote === "'") {
+      if (ch === "'") quote = null;
+      else cur += ch;
+    } else if (quote === '"') {
+      if (ch === '"') {
+        quote = null;
+      } else if (ch === '\\' && (input[i + 1] === '"' || input[i + 1] === '\\')) {
+        cur += input.charAt(i + 1);
+        i++;
+      } else {
+        cur += ch;
+      }
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+      inToken = true;
+    } else if (/\s/.test(ch)) {
+      if (inToken) {
+        tokens.push(cur);
+        cur = '';
+        inToken = false;
+      }
+    } else {
+      cur += ch;
+      inToken = true;
+    }
+  }
+  if (quote !== null) {
+    throw new MpwError('config', 'auth.passwordCommand has an unterminated quote.');
+  }
+  if (inToken) tokens.push(cur);
+  return tokens;
+}
+
+/** Exported for tests (custom timeout). */
+export function runCommand(
+  argv: string[],
+  env: NodeJS.ProcessEnv,
+  timeoutMs: number = COMMAND_TIMEOUT_MS,
+): Promise<string> {
+  const [file, ...args] = argv;
+  if (file === undefined || file === '') {
+    throw new MpwError('config', 'auth.passwordCommand is empty.');
+  }
+  return new Promise((resolve, reject) => {
+    const child = execFile(
+      file,
+      args,
+      {
+        timeout: timeoutMs,
+        maxBuffer: MAX_OUTPUT_BYTES,
+        env,
+        windowsHide: true,
+        encoding: 'utf8',
+        shell: false,
+      },
+      (err, stdout) => {
+        if (err) {
+          // Deliberately no stdout/stderr in the message: it may contain the secret.
+          const e = err as NodeJS.ErrnoException & { killed?: boolean; signal?: string | null };
+          if (e.killed || e.signal === 'SIGTERM') {
+            reject(
+              new MpwError('timeout', `auth.passwordCommand did not finish within ${timeoutMs / 1000} s.`, {
+                hint: 'The command must print the password and exit; it must not prompt interactively.',
+              }),
+            );
+          } else if (e.code === 'ENOENT') {
+            reject(
+              new MpwError('config', `auth.passwordCommand: program "${file}" was not found.`, {
+                hint: 'Use a program on PATH or an absolute path. No shell is used, so shell syntax (pipes, $VARS) does not work; use the array form to be explicit.',
+              }),
+            );
+          } else {
+            reject(
+              new MpwError(
+                'config',
+                `auth.passwordCommand "${file}" failed${typeof e.code === 'number' ? ` with exit code ${e.code}` : ''}.`,
+                { hint: 'Run the command manually in a terminal to see its error output.' },
+              ),
+            );
+          }
+          return;
+        }
+        resolve(stdout);
+      },
+    );
+    // Never let the command wait for input: it must print the password and exit.
+    child.stdin?.end();
+  });
+}
+
+/** Resolves the account password from env or from an external command. Never logged, never stored. */
+export async function getPassword(
+  account: AccountConfig,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<string> {
+  const { passwordEnv, passwordCommand } = account.auth;
+  if (passwordEnv !== undefined) {
+    const value = env[passwordEnv];
+    if (value === undefined || value === '') {
+      throw new MpwError('config', `Environment variable ${passwordEnv} is not set or empty.`, {
+        hint: `Set ${passwordEnv} to the mailbox (app) password in the environment of the MCP server.`,
+      });
+    }
+    return value;
+  }
+  if (passwordCommand !== undefined) {
+    const argv =
+      typeof passwordCommand === 'string' ? tokenizeCommand(passwordCommand) : [...passwordCommand];
+    const out = await runCommand(argv, env);
+    const value = out.replace(/(\r?\n)+$/, '');
+    if (value === '') {
+      throw new MpwError('config', 'auth.passwordCommand printed nothing (empty password).');
+    }
+    return value;
+  }
+  throw new MpwError('config', 'Account has neither auth.passwordEnv nor auth.passwordCommand.');
+}
