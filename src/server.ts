@@ -1,36 +1,15 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import type { AccountConfig, Permission } from './config/schema.js';
 import type { ToolContext } from './context.js';
 import { classifyError, MpwError } from './errors.js';
 import { decodeMessageId } from './ids.js';
 import { log } from './log.js';
-import { t } from './i18n.js';
+import { hasPermission } from './security/policy.js';
+import { auditExtrasOf, toolError } from './tools/result.js';
 import { TOOL_DEFINITIONS, type ToolDefinition } from './tools/index.js';
 import { readVersion } from './version.js';
 
-/** Compact JSON as content[0]; optional extra text items (e.g. a fenced body) follow. */
-export function toolResult(data: unknown, extraText?: string[]): CallToolResult {
-  const content: CallToolResult['content'] = [{ type: 'text', text: JSON.stringify(data) }];
-  for (const text of extraText ?? []) content.push({ type: 'text', text });
-  return { content };
-}
-
-/** `isError` result: `<category>: <message> <hint>`. Never leaks stack traces. */
-export function toolError(err: unknown): CallToolResult {
-  const e = classifyError(err);
-  const hint = e.hint ?? t(`error.${e.category}`, 'en');
-  const text = e.message.includes(hint)
-    ? `${e.category}: ${e.message}`
-    : `${e.category}: ${e.message} ${hint}`;
-  return { isError: true, content: [{ type: 'text', text }] };
-}
-
-// Mirrors security/policy.hasPermission ('read' is always granted). Kept local until policy.ts exists;
-// the tools developer may replace it with the policy import.
-function accountHasPermission(account: AccountConfig, p: Permission): boolean {
-  return p === 'read' || account.permissions.includes(p);
-}
+export { toolError, toolResult } from './tools/result.js';
 
 /** Ids a call refers to: `id` and/or `ids` (bulk). */
 function messageIdsOf(args: Record<string, unknown>): string[] {
@@ -40,22 +19,30 @@ function messageIdsOf(args: Record<string, unknown>): string[] {
   return ids;
 }
 
-/** Target account: `args.account`, else the account encoded in the message ids, else the default one. */
+/**
+ * Target account: `args.account`, else the account encoded in the message ids, else the default one.
+ * Every id must belong to that account: a message id can never be used to reach another account than
+ * the one whose permission was checked.
+ */
 function resolveTargetAccount(args: Record<string, unknown>, ctx: ToolContext): string {
-  if (typeof args['account'] === 'string' && args['account'] !== '') return args['account'];
+  const explicit =
+    typeof args['account'] === 'string' && args['account'] !== '' ? args['account'] : undefined;
   const accounts = new Set(messageIdsOf(args).map((id) => decodeMessageId(id).account));
   if (accounts.size > 1) {
     throw new MpwError('invalid_id', 'All message ids in one call must belong to the same account.');
   }
-  const [only] = accounts;
-  return only ?? ctx.defaultAccountId();
+  const [fromIds] = accounts;
+  if (explicit !== undefined && fromIds !== undefined && explicit !== fromIds) {
+    throw new MpwError('invalid_id', 'The message ids do not belong to the requested account.');
+  }
+  return explicit ?? fromIds ?? ctx.defaultAccountId();
 }
 
 function wrapHandler(def: ToolDefinition, ctx: ToolContext) {
   return async (rawArgs: unknown): Promise<CallToolResult> => {
     const args = (rawArgs && typeof rawArgs === 'object' ? rawArgs : {}) as Record<string, unknown>;
     let accountId: string | undefined;
-    let ids: string[] = [];
+    const ids = messageIdsOf(args);
     const audit = (entry: Parameters<ToolContext['audit']['write']>[0]): void => {
       try {
         ctx.audit.write(entry);
@@ -65,21 +52,22 @@ function wrapHandler(def: ToolDefinition, ctx: ToolContext) {
     };
     try {
       accountId = resolveTargetAccount(args, ctx);
-      ids = messageIdsOf(args);
       const account = ctx.account(accountId);
-      if (!accountHasPermission(account, def.permission)) {
+      if (!hasPermission(account, def.permission)) {
         throw new MpwError(
           'permission_denied',
           `Account "${accountId}" does not have the "${def.permission}" permission.`,
+          { hint: `Grant "${def.permission}" in the account's permissions in the MPW AI config.` },
         );
       }
       ctx.rateLimiter.check(accountId);
       const result = await def.handler(args, ctx);
       audit({
         tool: def.name,
-        ...(accountId ? { account: accountId } : {}),
+        account: accountId,
         ...(ids.length ? { messageIds: ids } : {}),
         result: result.isError ? 'error' : 'ok',
+        ...auditExtrasOf(result),
       });
       return result;
     } catch (err) {
@@ -115,7 +103,7 @@ export function createServer(ctx: ToolContext, opts: CreateServerOptions = {}): 
   const accounts = Object.values(ctx.config.accounts);
 
   for (const def of opts.tools ?? TOOL_DEFINITIONS) {
-    if (!accounts.some((a) => accountHasPermission(a, def.permission))) continue;
+    if (!accounts.some((a) => hasPermission(a, def.permission))) continue;
     const run = wrapHandler(def, ctx);
     const hasInput = Object.keys(def.inputSchema).length > 0;
     const config = {

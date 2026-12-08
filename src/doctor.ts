@@ -1,0 +1,514 @@
+import dns from 'node:dns';
+import net from 'node:net';
+import tls from 'node:tls';
+import { loadConfig as realLoadConfig } from './config/loader.js';
+import type { AccountConfig, AppConfig, Endpoint } from './config/schema.js';
+import { getPassword as realGetPassword } from './config/secrets.js';
+import { ImapBackend } from './backend/imap.js';
+import { createSmtpSender, type SmtpSender } from './backend/smtp.js';
+import { mapSpecialFolders } from './backend/special-folders.js';
+import type { MailBackend } from './backend/types.js';
+import { MpwError, classifyError } from './errors.js';
+import { t, type Lang } from './i18n.js';
+import {
+  defaultDetectDeps,
+  negotiateStartTls,
+  resolveEndpoints,
+  type DetectDeps,
+  type ResolvedEndpoints,
+} from './providers/detect.js';
+
+export type StepStatus = 'ok' | 'fail' | 'warn' | 'skip';
+export interface DoctorStep {
+  id: 'config' | 'provider' | 'dns' | 'tcp' | 'tls' | 'imap_login' | 'capabilities' | 'folders' | 'smtp';
+  status: StepStatus;
+  title: string;
+  detail?: string;
+  hint?: string;
+}
+
+export interface TlsProbeResult {
+  ok: boolean;
+  /** Node error code, e.g. ERR_TLS_CERT_ALTNAME_INVALID. */
+  code?: string;
+  message?: string;
+}
+
+export interface DoctorDeps {
+  loadConfig(env: NodeJS.ProcessEnv): Promise<AppConfig>;
+  lookup(host: string): Promise<string[]>;
+  tcpProbe(host: string, port: number, timeoutMs: number): Promise<boolean>;
+  tlsProbe(endpoint: Endpoint, insecure: boolean): Promise<TlsProbeResult>;
+  detectDeps(): DetectDeps;
+  backendFactory(accountId: string, account: AccountConfig, endpoint: Endpoint): MailBackend;
+  smtpFactory(account: AccountConfig, endpoint: Endpoint): SmtpSender;
+  getPassword(account: AccountConfig, env: NodeJS.ProcessEnv): Promise<string>;
+}
+
+const PROBE_TIMEOUT_MS = 3000;
+const STEP_ORDER: DoctorStep['id'][] = [
+  'config',
+  'provider',
+  'dns',
+  'tcp',
+  'tls',
+  'imap_login',
+  'capabilities',
+  'folders',
+  'smtp',
+];
+const WANTED_CAPABILITIES = ['IDLE', 'MOVE', 'UIDPLUS', 'SPECIAL-USE', 'UTF8=ACCEPT'];
+
+// ---------------------------------------------------------------------------------------------
+// Real (network) dependencies
+// ---------------------------------------------------------------------------------------------
+
+function realTcpProbe(host: string, port: number, timeoutMs: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = net.connect({ host, port });
+    const finish = (ok: boolean): void => {
+      clearTimeout(timer);
+      socket.destroy();
+      resolve(ok);
+    };
+    const timer = setTimeout(() => finish(false), timeoutMs);
+    socket.once('connect', () => finish(true));
+    socket.once('error', () => finish(false));
+  });
+}
+
+function tlsOptions(host: string, insecure: boolean): tls.ConnectionOptions {
+  return { rejectUnauthorized: !insecure, ...(net.isIP(host) ? {} : { servername: host }) };
+}
+
+function toTlsResult(err: unknown): TlsProbeResult {
+  const e = err as { code?: unknown; message?: unknown };
+  return {
+    ok: false,
+    ...(typeof e.code === 'string' ? { code: e.code } : {}),
+    message: typeof e.message === 'string' ? e.message : String(err),
+  };
+}
+
+function realTlsProbe(endpoint: Endpoint, insecure: boolean): Promise<TlsProbeResult> {
+  return new Promise((resolve) => {
+    let done = false;
+    const raw =
+      endpoint.security === 'tls' ? undefined : net.connect({ host: endpoint.host, port: endpoint.port });
+    let secure: tls.TLSSocket | undefined;
+    const finish = (r: TlsProbeResult): void => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      secure?.destroy();
+      raw?.destroy();
+      resolve(r);
+    };
+    const timer = setTimeout(
+      () => finish({ ok: false, code: 'ETIMEDOUT', message: 'timeout' }),
+      PROBE_TIMEOUT_MS * 2,
+    );
+    const handshake = (options: tls.ConnectionOptions): void => {
+      secure = tls.connect(options);
+      secure.once('error', (err) => finish(toTlsResult(err)));
+      secure.once('secureConnect', () => finish({ ok: true }));
+    };
+    if (endpoint.security === 'tls') {
+      handshake({ host: endpoint.host, port: endpoint.port, ...tlsOptions(endpoint.host, insecure) });
+      return;
+    }
+    if (!raw) return;
+    raw.once('error', (err) => finish(toTlsResult(err)));
+    raw.once('connect', () => {
+      const socket = raw;
+      negotiateStartTls(socket, endpoint.port).then(
+        (ready) => {
+          if (!ready) return finish({ ok: false, code: 'NO_STARTTLS', message: 'STARTTLS not offered' });
+          socket.removeAllListeners('data');
+          handshake({ socket, ...tlsOptions(endpoint.host, insecure) });
+        },
+        (err: unknown) => finish(toTlsResult(err)),
+      );
+    });
+  });
+}
+
+export function defaultDoctorDeps(): DoctorDeps {
+  return {
+    loadConfig: realLoadConfig,
+    lookup: async (host) => (await dns.promises.lookup(host, { all: true })).map((a) => a.address),
+    tcpProbe: realTcpProbe,
+    tlsProbe: realTlsProbe,
+    detectDeps: defaultDetectDeps,
+    backendFactory: (accountId, account, endpoint) =>
+      new ImapBackend({
+        accountId,
+        endpoint,
+        username: account.username ?? account.email,
+        getPassword: () => realGetPassword(account),
+        insecureTls: account.insecureTls,
+        maxConnectAttempts: 1,
+      }),
+    smtpFactory: (account, endpoint) =>
+      createSmtpSender({
+        endpoint,
+        username: account.username ?? account.email,
+        getPassword: () => realGetPassword(account),
+        insecureTls: account.insecureTls,
+      }),
+    getPassword: realGetPassword,
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Steps
+// ---------------------------------------------------------------------------------------------
+
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+/** Explanation for a classified error: the category hint, plus a hint the error itself carries. */
+function categoryHint(err: MpwError, lang: Lang): string {
+  const base = t(`error.${err.category}`, lang);
+  return err.hint && err.category === 'config' ? `${base} ${err.hint}` : base;
+}
+
+function skipStep(id: DoctorStep['id'], lang: Lang): DoctorStep {
+  return { id, status: 'skip', title: t(`doctor.${id}.skip`, lang) };
+}
+
+/** The canonical host name for a certificate mismatch: the provider record's host, if it differs. */
+function canonicalHost(
+  resolved: ResolvedEndpoints,
+  endpoint: Endpoint,
+  kind: 'imap' | 'smtp',
+): string | undefined {
+  const host = resolved.provider?.[kind]?.host;
+  return host && host.toLowerCase() !== endpoint.host.toLowerCase() ? host : undefined;
+}
+
+export async function runDoctor(
+  opts: { accountId?: string; lang: Lang; env?: NodeJS.ProcessEnv },
+  deps: Partial<DoctorDeps> = {},
+): Promise<DoctorStep[]> {
+  const d: DoctorDeps = { ...defaultDoctorDeps(), ...deps };
+  const { lang } = opts;
+  const env = opts.env ?? process.env;
+  const steps: DoctorStep[] = [];
+  const finish = (): DoctorStep[] => {
+    for (const id of STEP_ORDER) {
+      if (!steps.some((s) => s.id === id)) steps.push(skipStep(id, lang));
+    }
+    return steps;
+  };
+
+  // 1. config
+  let account: AccountConfig;
+  let accountId: string;
+  try {
+    const config = await d.loadConfig(env);
+    const ids = Object.keys(config.accounts);
+    accountId = opts.accountId ?? ids[0] ?? '';
+    const found = config.accounts[accountId];
+    if (!found) {
+      throw new MpwError(
+        'not_found',
+        `Account "${opts.accountId ?? ''}" not found. Accounts: ${ids.join(', ')}`,
+      );
+    }
+    account = found;
+    steps.push({
+      id: 'config',
+      status: 'ok',
+      title: t('doctor.config.ok', lang, { account: accountId, email: account.email }),
+      detail: t('doctor.config.detail', lang, {
+        source: config.source === 'env' ? 'env' : (config.path ?? 'file'),
+        permissions: account.permissions.join(', '),
+      }),
+    });
+  } catch (err) {
+    const e = classifyError(err);
+    steps.push({
+      id: 'config',
+      status: 'fail',
+      title: t('doctor.config.fail', lang),
+      detail: e.message,
+      hint: e.category === 'not_found' ? t('doctor.config.hint_account', lang) : categoryHint(e, lang),
+    });
+    return finish();
+  }
+
+  // 2. provider + endpoints
+  let resolved: ResolvedEndpoints;
+  try {
+    resolved = await resolveEndpoints(account, d.detectDeps());
+    const smtp = resolved.smtp
+      ? `${resolved.smtp.host}:${resolved.smtp.port} (${resolved.smtp.security})`
+      : '-';
+    steps.push({
+      id: 'provider',
+      status: 'ok',
+      title: t('doctor.provider.ok', lang, {
+        provider: resolved.provider?.name ?? t('doctor.provider.unknown', lang),
+        detectedBy: resolved.detectedBy,
+      }),
+      detail: `IMAP ${resolved.imap.host}:${resolved.imap.port} (${resolved.imap.security}), SMTP ${smtp}`,
+      ...(resolved.provider && resolved.provider.verified !== 'yes'
+        ? { hint: t('doctor.provider.unverified', lang, { id: resolved.provider.id }) }
+        : {}),
+    });
+  } catch (err) {
+    const e = classifyError(err);
+    steps.push({
+      id: 'provider',
+      status: 'fail',
+      title: t('doctor.provider.fail', lang),
+      detail: e.message,
+      hint: `${categoryHint(e, lang)} ${t('doctor.provider.hint', lang)}`,
+    });
+    return finish();
+  }
+  const { imap, smtp } = resolved;
+
+  // 3. DNS
+  const hosts = [...new Set([imap.host, ...(smtp ? [smtp.host] : [])])];
+  const dnsFailures: string[] = [];
+  const dnsOk: string[] = [];
+  for (const host of hosts) {
+    try {
+      const addrs = await d.lookup(host);
+      if (addrs.length === 0) throw new Error('no address');
+      dnsOk.push(`${host} -> ${addrs[0]}`);
+    } catch (err) {
+      dnsFailures.push(`${host}: ${errorText(err)}`);
+    }
+  }
+  if (dnsFailures.length > 0) {
+    steps.push({
+      id: 'dns',
+      status: 'fail',
+      title: t('doctor.dns.fail', lang),
+      detail: dnsFailures.join('; '),
+      hint: t('error.dns', lang),
+    });
+  } else {
+    steps.push({ id: 'dns', status: 'ok', title: t('doctor.dns.ok', lang), detail: dnsOk.join('; ') });
+  }
+
+  // 4. TCP probes (993/143 and 465/587)
+  let tcpOk = false;
+  if (dnsFailures.length > 0) {
+    steps.push(skipStep('tcp', lang));
+  } else {
+    const targets: { host: string; port: number; kind: 'IMAP' | 'SMTP' }[] = [
+      { host: imap.host, port: 993, kind: 'IMAP' },
+      { host: imap.host, port: 143, kind: 'IMAP' },
+      ...(smtp
+        ? [
+            { host: smtp.host, port: 465, kind: 'SMTP' as const },
+            { host: smtp.host, port: 587, kind: 'SMTP' as const },
+          ]
+        : []),
+    ];
+    const extra = (e: Endpoint | null, kind: 'IMAP' | 'SMTP'): void => {
+      if (e && !targets.some((x) => x.host === e.host && x.port === e.port)) {
+        targets.push({ host: e.host, port: e.port, kind });
+      }
+    };
+    extra(imap, 'IMAP');
+    extra(smtp, 'SMTP');
+    const results = await Promise.all(
+      targets.map(async (x) => ({ ...x, open: await d.tcpProbe(x.host, x.port, PROBE_TIMEOUT_MS) })),
+    );
+    const detail = results
+      .map((r) => `${r.kind} ${r.host}:${r.port} ${r.open ? 'open' : 'closed'}`)
+      .join(', ');
+    const imapPortOpen = results.find((r) => r.host === imap.host && r.port === imap.port)?.open ?? false;
+    const anyImapOpen = results.some((r) => r.kind === 'IMAP' && r.open);
+    if (imapPortOpen) {
+      steps.push({ id: 'tcp', status: 'ok', title: t('doctor.tcp.ok', lang, { port: imap.port }), detail });
+    } else if (anyImapOpen) {
+      steps.push({
+        id: 'tcp',
+        status: 'fail',
+        title: t('doctor.tcp.wrong_port', lang, { port: imap.port }),
+        detail,
+        hint: t('doctor.tcp.wrong_port_hint', lang),
+      });
+    } else {
+      steps.push({
+        id: 'tcp',
+        status: 'fail',
+        title: t('doctor.tcp.fail', lang, { port: imap.port }),
+        detail,
+        hint: t('error.connection_refused', lang),
+      });
+    }
+    tcpOk = imapPortOpen;
+  }
+
+  // 5. TLS handshake with certificate validation
+  if (!tcpOk) {
+    steps.push(skipStep('tls', lang));
+  } else {
+    const probe = await d.tlsProbe(imap, account.insecureTls);
+    if (probe.ok) {
+      steps.push({
+        id: 'tls',
+        status: 'ok',
+        title: t('doctor.tls.ok', lang),
+        ...(account.insecureTls ? { hint: t('doctor.tls.insecure_warning', lang) } : {}),
+      });
+    } else {
+      const mismatch =
+        probe.code === 'ERR_TLS_CERT_ALTNAME_INVALID' ||
+        /altnames|hostname\/ip does not match/i.test(probe.message ?? '');
+      const canonical = canonicalHost(resolved, imap, 'imap');
+      let hint: string;
+      if (mismatch) {
+        hint = canonical
+          ? t('doctor.tls.mismatch_canonical', lang, { host: imap.host, canonical })
+          : t('doctor.tls.mismatch', lang, { host: imap.host });
+      } else if (probe.code === 'NO_STARTTLS') {
+        hint = t('doctor.tls.no_starttls', lang);
+      } else {
+        hint = t(`error.${classifyError({ code: probe.code, message: probe.message }).category}`, lang);
+      }
+      steps.push({
+        id: 'tls',
+        status: 'fail',
+        title: t('doctor.tls.fail', lang),
+        ...(probe.message ? { detail: probe.message } : {}),
+        hint,
+      });
+    }
+  }
+
+  // 6-8. IMAP login, capabilities, folders
+  const tlsOk = steps.some((s) => s.id === 'tls' && s.status !== 'fail' && s.status !== 'skip');
+  if (!tlsOk) {
+    steps.push(skipStep('imap_login', lang), skipStep('capabilities', lang), skipStep('folders', lang));
+  } else {
+    const backend = d.backendFactory(accountId, account, imap);
+    try {
+      let caps: string[] | undefined;
+      try {
+        caps = await backend.capabilities();
+        steps.push({
+          id: 'imap_login',
+          status: 'ok',
+          title: t('doctor.imap_login.ok', lang, { user: account.username ?? account.email }),
+        });
+      } catch (err) {
+        const e = classifyError(err);
+        steps.push({
+          id: 'imap_login',
+          status: 'fail',
+          title: t('doctor.imap_login.fail', lang),
+          detail: e.message,
+          hint: categoryHint(e, lang),
+        });
+      }
+      if (caps === undefined) {
+        steps.push(skipStep('capabilities', lang), skipStep('folders', lang));
+      } else {
+        const upper = new Set(caps.map((c) => c.toUpperCase()));
+        const missing = WANTED_CAPABILITIES.filter((c) => !upper.has(c));
+        const present = WANTED_CAPABILITIES.filter((c) => upper.has(c));
+        steps.push({
+          id: 'capabilities',
+          status: missing.length === 0 ? 'ok' : 'warn',
+          title: t(missing.length === 0 ? 'doctor.capabilities.ok' : 'doctor.capabilities.warn', lang),
+          detail: `${present.map((c) => `+${c}`).join(' ')} ${missing.map((c) => `-${c}`).join(' ')}`.trim(),
+          ...(missing.length > 0
+            ? { hint: t('doctor.capabilities.hint', lang, { missing: missing.join(', ') }) }
+            : {}),
+        });
+        try {
+          const folders = await backend.listFolders();
+          const map = mapSpecialFolders(folders);
+          const roles = ['drafts', 'sent', 'trash', 'junk', 'archive'] as const;
+          const detail = roles.map((r) => `${r}=${map[r] ?? '?'}`).join(', ');
+          const missingRoles = (['drafts', 'sent', 'trash'] as const).filter((r) => !map[r]);
+          steps.push({
+            id: 'folders',
+            status: missingRoles.length === 0 ? 'ok' : 'warn',
+            title: t('doctor.folders.ok', lang, { count: folders.length }),
+            detail,
+            ...(missingRoles.length > 0
+              ? { hint: t('doctor.folders.hint', lang, { missing: missingRoles.join(', ') }) }
+              : {}),
+          });
+        } catch (err) {
+          const e = classifyError(err);
+          steps.push({
+            id: 'folders',
+            status: 'fail',
+            title: t('doctor.folders.fail', lang),
+            detail: e.message,
+            hint: categoryHint(e, lang),
+          });
+        }
+      }
+    } finally {
+      await backend.close().catch(() => undefined);
+    }
+  }
+
+  // 9. SMTP: connect + AUTH only, never sends
+  if (!smtp || !account.permissions.includes('send')) {
+    steps.push({ id: 'smtp', status: 'skip', title: t('doctor.smtp.none', lang) });
+  } else {
+    const sender = d.smtpFactory(account, smtp);
+    try {
+      await sender.verify();
+      steps.push({
+        id: 'smtp',
+        status: 'ok',
+        title: t('doctor.smtp.ok', lang, { host: smtp.host, port: smtp.port }),
+      });
+    } catch (err) {
+      const e = classifyError(err);
+      const canonical = e.category === 'tls_certificate' ? canonicalHost(resolved, smtp, 'smtp') : undefined;
+      steps.push({
+        id: 'smtp',
+        status: 'fail',
+        title: t('doctor.smtp.fail', lang),
+        detail: e.message,
+        hint: canonical
+          ? t('doctor.tls.mismatch_canonical', lang, { host: smtp.host, canonical })
+          : categoryHint(e, lang),
+      });
+    } finally {
+      try {
+        sender.close();
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+  return finish();
+}
+
+const SYMBOL: Record<StepStatus, string> = { ok: '✓', fail: '✗', warn: '!', skip: '-' };
+
+export function formatDoctor(steps: DoctorStep[], lang: Lang): string {
+  const lines: string[] = [];
+  for (const s of steps) {
+    lines.push(`${SYMBOL[s.status]} ${s.title}`);
+    if (s.detail) lines.push(`    ${s.detail}`);
+    if (s.hint) lines.push(`    ${t('doctor.hint_prefix', lang)} ${s.hint}`);
+  }
+  const failed = steps.filter((s) => s.status === 'fail').length;
+  const warned = steps.filter((s) => s.status === 'warn').length;
+  lines.push('');
+  lines.push(
+    failed > 0
+      ? t('doctor.summary.fail', lang, { count: failed })
+      : warned > 0
+        ? t('doctor.summary.warn', lang, { count: warned })
+        : t('doctor.summary.ok', lang),
+  );
+  return lines.join('\n');
+}

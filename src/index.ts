@@ -1,24 +1,64 @@
 #!/usr/bin/env node
 import { parseArgs } from './cli/args.js';
+import { consoleIo, UsageError } from './cli/io.js';
+import { classifyError, MpwError } from './errors.js';
+import { resolveLang, t, type Lang } from './i18n.js';
 import { log } from './log.js';
 
+/** Exit codes: 0 ok, 1 error, 2 usage error. Returns -1 when the process must keep running (serve). */
 async function main(argv: string[]): Promise<number> {
-  const { command, options } = parseArgs(argv);
+  const { command, positionals, options } = parseArgs(argv);
+  const langOpt = options['lang'];
+  const lang: Lang = resolveLang(typeof langOpt === 'string' ? langOpt : undefined);
+  const info = await import('./cli/info.js');
 
   if (options['version']) {
-    (await import('./cli/info.js')).printVersion();
+    info.printVersion();
     return 0;
   }
   if (options['help'] || command === 'help') {
-    (await import('./cli/info.js')).printHelp();
+    info.printHelp(lang);
     return 0;
   }
-  if (command === undefined || command === 'serve') {
-    await (await import('./serve.js')).serve();
-    return -1; // keep running; the transport closes the process
+
+  try {
+    switch (command) {
+      case undefined:
+      case 'serve': {
+        // `runServe` is the documented name; fall back to `serve` (current export of src/serve.ts).
+        const mod = (await import('./serve.js')) as Record<string, unknown>;
+        const run = (mod['runServe'] ?? mod['serve']) as (() => Promise<void>) | undefined;
+        if (typeof run !== 'function')
+          throw new MpwError('unknown', 'src/serve.ts exports no serve function.');
+        await run();
+        return -1; // keep running; the transport closes the process
+      }
+      case 'init':
+        return await (await import('./cli/init.js')).runInit(options, lang, consoleIo);
+      case 'doctor':
+        return await (await import('./cli/doctor.js')).runDoctorCli(options, lang, consoleIo);
+      case 'providers':
+        return (await import('./cli/providers.js')).runProviders(positionals, lang, consoleIo);
+      case 'outbox':
+        return await (await import('./cli/outbox.js')).runOutbox(positionals, lang, consoleIo);
+      case 'config-snippet':
+        return (await import('./cli/config-snippet.js')).runConfigSnippet(options, lang, consoleIo);
+      default:
+        info.printUnknownCommand(command, lang);
+        return 2;
+    }
+  } catch (err) {
+    if (err instanceof UsageError) {
+      consoleIo.err(t(err.key, lang, err.vars));
+      return 2;
+    }
+    if (command === undefined || command === 'serve') throw err;
+    const e = classifyError(err);
+    consoleIo.err(t('cli.error', lang, { message: e.message }));
+    const hint = e.hint ?? t(`error.${e.category}`, lang);
+    if (hint) consoleIo.err(hint);
+    return 1;
   }
-  (await import('./cli/info.js')).printUnknownCommand(command);
-  return 2;
 }
 
 main(process.argv.slice(2)).then(

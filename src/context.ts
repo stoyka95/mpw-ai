@@ -1,31 +1,34 @@
 import type { AccountConfig, AppConfig } from './config/schema.js';
 import type { MailBackend } from './backend/types.js';
+import { ImapBackend } from './backend/imap.js';
+import { auditPath as defaultAuditPath, outboxDir as defaultOutboxDir } from './config/paths.js';
+import { getPassword } from './config/secrets.js';
+import { AuditLog } from './audit.js';
 import { MpwError } from './errors.js';
+import { Outbox } from './outbox/outbox.js';
+import { log } from './log.js';
+import { resolveEndpoints } from './providers/detect.js';
+import { RateLimiter } from './security/policy.js';
 
-// NOTE (Phase 1): `Outbox`, `AuditLog` and `RateLimiter` are implemented by other modules
-// (outbox/outbox.ts, audit.ts, security/policy.ts). Until they exist, ToolContext depends on these
-// minimal structural ports, which the real classes satisfy. Swap them for the real class types
-// (ARCHITECTURE.md section 10) when wiring the tools.
+/** What `request_send` needs from the outbox. The real `Outbox` (src/outbox/outbox.ts) satisfies it. */
+export interface OutboxRequestInput {
+  account: string;
+  from: string;
+  to: string[];
+  cc: string[];
+  subject: string;
+  body: string;
+  inReplyTo?: string;
+}
+export interface OutboxPort {
+  create(req: OutboxRequestInput): { id: string; expiresAt: string };
+  sentInLastHour(account: string): number;
+}
 
-/** Subset of AuditEntry (ARCHITECTURE.md section 8) accepted by `AuditLog.write`. */
-export interface AuditWriteInput {
-  tool: string;
-  account?: string;
-  messageIds?: string[];
-  result: 'ok' | 'error' | 'denied';
-  errorCategory?: string;
-  outboxId?: string;
-}
-export interface AuditPort {
-  write(entry: AuditWriteInput): void;
-}
-export interface RateLimiterPort {
-  /** Throws MpwError('rate_limited') when the budget for `key` is exhausted. */
-  check(key: string): void;
-}
-/** Placeholder for the real `Outbox` class (src/outbox/outbox.ts). */
-export type OutboxPort = object;
-
+/**
+ * Runtime services of the tools. `audit` and `rateLimiter` are the real classes narrowed to the one
+ * method the tools use, so tests can pass a recording stub.
+ */
 export interface ToolContext {
   config: AppConfig;
   /** Lazy; throws MpwError('not_found') for an unknown account. */
@@ -35,20 +38,106 @@ export interface ToolContext {
   /** First account id. */
   defaultAccountId(): string;
   outbox: OutboxPort;
-  audit: AuditPort;
-  rateLimiter: RateLimiterPort;
+  audit: Pick<AuditLog, 'write'>;
+  rateLimiter: Pick<RateLimiter, 'check'>;
   /** Mini doctor; optional. */
   accountStatus?(accountId: string): Promise<unknown>;
+  /** Closes every backend connection that was opened. Safe to call more than once. */
+  closeAll?(): Promise<void>;
 }
 
 export interface BuildContextOptions {
   config: AppConfig;
   backendFactory?: (id: string, acc: AccountConfig) => Promise<MailBackend>;
   outboxDir?: string;
+  /** `null` disables the audit file (in-memory only, tests); default = state dir. */
   auditPath?: string | null;
+  /** Test seam: replaces the file-based outbox. */
+  outbox?: OutboxPort;
 }
 
-/** Runtime wiring. Implemented by the tools developer (Phase 4). */
-export async function buildContext(_opts: BuildContextOptions): Promise<ToolContext> {
-  throw new MpwError('unsupported', 'not implemented yet');
+/** Default backend: endpoint detection (no password involved) + a lazy imapflow connection. */
+export async function defaultBackendFactory(id: string, acc: AccountConfig): Promise<MailBackend> {
+  const resolved = await resolveEndpoints(acc);
+  log.info('mail endpoint resolved', {
+    account: id,
+    host: resolved.imap.host,
+    port: resolved.imap.port,
+    security: resolved.imap.security,
+    detectedBy: resolved.detectedBy,
+  });
+  if (acc.insecureTls) {
+    log.warn('TLS certificate validation is DISABLED for this account (insecureTls)', { account: id });
+  }
+  return new ImapBackend({
+    accountId: id,
+    endpoint: resolved.imap,
+    username: acc.username ?? acc.email,
+    getPassword: () => getPassword(acc),
+    insecureTls: acc.insecureTls,
+  });
+}
+
+/** Runtime wiring: backends (one per account, created lazily), outbox, audit log and rate limiter. */
+export async function buildContext(opts: BuildContextOptions): Promise<ToolContext> {
+  const { config } = opts;
+  const factory = opts.backendFactory ?? defaultBackendFactory;
+
+  let outbox = opts.outbox;
+  if (!outbox) {
+    outbox = new Outbox(opts.outboxDir ?? defaultOutboxDir());
+  }
+  const audit = new AuditLog(opts.auditPath === undefined ? defaultAuditPath() : opts.auditPath);
+  const rateLimiter = new RateLimiter(config.limits.toolCallsPerMinute);
+
+  const backends = new Map<string, Promise<MailBackend>>();
+
+  const account = (accountId: string): AccountConfig => {
+    const acc = Object.hasOwn(config.accounts, accountId) ? config.accounts[accountId] : undefined;
+    if (!acc) {
+      const known = Object.keys(config.accounts).join(', ');
+      throw new MpwError('not_found', `Unknown account "${accountId.slice(0, 100)}".`, {
+        hint: `Configured accounts: ${known}. Use list_accounts.`,
+      });
+    }
+    return acc;
+  };
+
+  const defaultAccountId = (): string => {
+    const first = Object.keys(config.accounts)[0];
+    if (first === undefined) throw new MpwError('config', 'No accounts are configured.');
+    return first;
+  };
+
+  const getBackend = async (accountId: string): Promise<MailBackend> => {
+    const acc = account(accountId);
+    let backend = backends.get(accountId);
+    if (!backend) {
+      backend = factory(accountId, acc);
+      backends.set(accountId, backend);
+      // A failed creation (DNS, config) must not be cached forever.
+      backend.catch(() => {
+        if (backends.get(accountId) === backend) backends.delete(accountId);
+      });
+    }
+    return backend;
+  };
+
+  const closeAll = async (): Promise<void> => {
+    const pending = [...backends.values()];
+    backends.clear();
+    await Promise.all(
+      pending.map(async (p) => {
+        try {
+          await (await p).close();
+        } catch (err) {
+          log.warn('error while closing a mail backend', {
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }),
+    );
+  };
+
+  return { config, getBackend, account, defaultAccountId, outbox, audit, rateLimiter, closeAll };
 }
