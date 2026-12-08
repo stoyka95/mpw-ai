@@ -3,6 +3,7 @@ import { simpleParser } from 'mailparser';
 import { describe, expect, it, vi } from 'vitest';
 import {
   buildRfc822,
+  normalizeMessageId,
   createSmtpSender,
   envelopeAddress,
   type OutgoingMessage,
@@ -16,6 +17,34 @@ const MSG: OutgoingMessage = {
   subject: 'Dotaz na fakturu',
   text: 'Dobrý den,\nposílám dotaz.\n',
 };
+
+describe('Message-ID validation', () => {
+  it('normalizes and rejects', () => {
+    expect(normalizeMessageId('a@b.test')).toBe('<a@b.test>');
+    expect(normalizeMessageId('<a@b.test>')).toBe('<a@b.test>');
+    for (const bad of [
+      '<a@b.test>\r\nBcc: x@y.test',
+      'a b@c.test',
+      '<a@b.test> <c@d.test>',
+      'nodomain',
+      '<>',
+      'a@b.test\nBcc: x@y.test',
+    ])
+      expect(normalizeMessageId(bad)).toBeUndefined();
+  });
+
+  it('drops invalid In-Reply-To/References and adds brackets', async () => {
+    const raw = await buildRfc822({
+      ...MSG,
+      inReplyTo: '<ok@example.test>\r\nBcc: evil@example.test',
+      references: ['bare@example.test', 'x y@example.test', 'Bcc: evil@example.test'],
+    });
+    const head = raw.toString('utf8').split('\r\n\r\n')[0] ?? '';
+    expect(head).not.toMatch(/Bcc/i);
+    expect(head).not.toMatch(/^In-Reply-To:/m);
+    expect(head).toMatch(/^References: <bare@example.test>$/m);
+  });
+});
 
 describe('buildRfc822', () => {
   it('builds a plain text UTF-8 message that parses back', async () => {

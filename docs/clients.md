@@ -1,8 +1,8 @@
 # Client setup
 
-MPW AI runs as a local stdio MCP server. Every client below starts the same command. Until the package is published on npm, replace `"command": "npx", "args": ["-y", "mpw-ai"]` with `"command": "node", "args": ["/absolute/path/to/mpw-ai/dist/index.js"]` (after `npm ci && npm run build`).
+MPW AI runs as a local stdio MCP server. Every client below starts the same command. Until the package is published on npm, replace `"command": "npx", "args": ["-y", "mpw-ai@0.1.0"]` with `"command": "node", "args": ["/absolute/path/to/mpw-ai/dist/index.js"]` (after `npm ci && npm run build`).
 
-You can generate a snippet for your address with:
+The snippets pin the exact version (`npx -y mpw-ai@<version>`), so a later release, including a compromised one, is never started silently; upgrade by changing the version on purpose. You can generate a snippet for your address with:
 
 ```sh
 mpw-ai config-snippet --client claude-desktop --email user@example.test --provider hukot
@@ -31,7 +31,7 @@ Edit `claude_desktop_config.json` (Settings, Developer, Edit Config opens it), t
   "mcpServers": {
     "mpw-ai": {
       "command": "npx",
-      "args": ["-y", "mpw-ai"],
+      "args": ["-y", "mpw-ai@0.1.0"],
       "env": {
         "MPW_EMAIL": "user@example.test",
         "MPW_PROVIDER": "hukot",
@@ -47,7 +47,7 @@ For several accounts, set only `"env": { "MPW_CONFIG": "/path/to/config.json" }`
 ## Claude Code
 
 ```sh
-claude mcp add mpw-ai -e MPW_EMAIL=user@example.test -e MPW_PROVIDER=hukot -e 'MPW_PASSWORD_COMMAND=pass show mail/work' -- npx -y mpw-ai
+claude mcp add mpw-ai -e MPW_EMAIL=user@example.test -e MPW_PROVIDER=hukot -e 'MPW_PASSWORD_COMMAND=pass show mail/work' -- npx -y mpw-ai@0.1.0
 ```
 
 Check with `claude mcp list`. Scope options of `claude mcp add` (user, project, local) decide where the entry is stored; avoid project scope for anything containing credentials-related values, because project files are usually committed.
@@ -60,4 +60,6 @@ Put the same `mcpServers` JSON as above into `~/.cursor/mcp.json` (all projects)
 
 - Run `mpw-ai doctor` in a terminal with the same environment first.
 - By default only the `read` tools appear. To allow more, add `"MPW_PERMISSIONS": "read,draft"` (values: `read`, `draft`, `organize`, `trash`, `send`).
-- Approving queued messages is always done in a terminal: `mpw-ai outbox list`, `mpw-ai outbox show <id>`, `mpw-ai outbox approve <id>`.
+- Approving queued messages is always done by a human in an interactive terminal: `mpw-ai outbox list`, `mpw-ai outbox show <id>`, `mpw-ai outbox approve <id>`. Approval reads the answer from the controlling terminal (`/dev/tty`); piping `yes` is refused (exit 2). Do not run it from a client's shell tool.
+- Pin the mail server for important mailboxes (`imap.host` / `smtp.host` in the config, or `MPW_IMAP_HOST` / `MPW_SMTP_HOST`); `mpw-ai doctor` prints a hint when the host was only guessed.
+- `Authentication-Results` is trusted only from the IMAP host's own domain; add other ids with `MPW_TRUSTED_AUTHSERV_IDS` (comma separated) or `trustedAuthservIds` in the config.

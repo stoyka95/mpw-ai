@@ -3,15 +3,40 @@
     "work": {
       "email": "user@example.test",
       "provider": "hukot",
-      "auth": { "passwordCommand": "pass show mail/work" },
+      "auth": {
+        "passwordCommand": "pass show mail/work"
+      },
       "permissions": ["read", "draft"],
-      "folders": { "allow": ["*"], "deny": ["Spam", "Junk"] }
+      "folders": {
+        "allow": ["*"],
+        "deny": ["Spam", "Junk"]
+      },
+      "imap": {
+        "host": "mail.hukot.net"
+      },
+      "smtp": {
+        "host": "mail.hukot.net"
+      }
     },
     "private": {
       "email": "private@example.test",
       "provider": "forpsi",
-      "auth": { "passwordEnv": "MPW_PRIVATE_PASSWORD" },
+      "auth": {
+        "passwordEnv": "MPW_PRIVATE_PASSWORD"
+      },
       "permissions": ["read"]
+    },
+    "gmail-example": {
+      "email": "someone@example.test",
+      "provider": "gmail",
+      "imap": {
+        "host": "imap.gmail.com"
+      },
+      "auth": {
+        "passwordEnv": "MPW_GMAIL_APP_PASSWORD"
+      },
+      "permissions": ["read"],
+      "trustedAuthservIds": ["google.com"]
     }
   },
   "limits": {

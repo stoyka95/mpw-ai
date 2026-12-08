@@ -21,6 +21,10 @@ Přehled i detail záznamu: `mpw-ai providers list`, `mpw-ai providers show <id>
 - Heslo pro aplikace: neověřeno.
 - Časté chyby: nezadána `MPW_PROVIDER` (autodetekce pak zkouší jiné cesty); uživatelské jméno jen jako část před zavináčem (musí být celá adresa).
 
+## Poznámka k `Authentication-Results`
+
+Výsledky SPF/DKIM/DMARC se berou jen z hlavičky, jejíž `authserv-id` patří registrovatelné doméně IMAP serveru nebo je uvedeno v `trustedAuthservIds` (konfigurace účtu) či `MPW_TRUSTED_AUTHSERV_IDS`. Hodnoty u poskytovatelů neověřujeme; u Gmailu je např. `"trustedAuthservIds": ["google.com"]` jen neověřený příklad (id v hlavičce bývá spíše `mx.google.com`). Jinak jsou verdikty `unknown`.
+
 ## Hukot (`hukot`, verified: partial)
 
 - Host: `mail.hukot.net` pro IMAP i SMTP, TLS na vyhrazeném portu (implicitní TLS).
@@ -78,4 +82,4 @@ Přehled i detail záznamu: `mpw-ai providers list`, `mpw-ai providers show <id>
 
 ## Poskytovatel není v seznamu
 
-Autodetekce zkusí postupně: doménu e-mailu, MX záznam, Mozilla autoconfig, SRV záznamy (RFC 6186) a nakonec sondování běžných názvů hostitelů. Výsledek (`detectedBy`) uvidíte v `mpw-ai doctor`. Pokud nic nenajde, nastavte `MPW_IMAP_HOST`, `MPW_IMAP_PORT`, `MPW_SMTP_HOST`, `MPW_SMTP_PORT` ručně a pošlete záznam jako PR.
+Autodetekce zkusí postupně: doménu e-mailu, MX záznam, Mozilla autoconfig, SRV záznamy (RFC 6186) a nakonec sondování běžných názvů hostitelů. Výsledek (`detectedBy`) uvidíte v `mpw-ai doctor`. Autodetekce je heuristika: hostitele z DNS/autoconfig/SRV/sondování, kteří míří na privátní, loopback nebo link-local adresy, odmítne, ale cizí server s platným certifikátem nevyloučí. Důležité schránky proto připněte (`imap.host`/`smtp.host` v konfiguraci nebo `MPW_IMAP_HOST`/`MPW_SMTP_HOST`); `doctor` při odhadnutém serveru vypíše radu k připnutí. `insecureTls` je možné jen s výslovně zadaným `imap.host` (a `smtp.host` u účtu s oprávněním `send`). Pokud nic nenajde, nastavte `MPW_IMAP_HOST`, `MPW_IMAP_PORT`, `MPW_SMTP_HOST`, `MPW_SMTP_PORT` ručně a pošlete záznam jako PR.

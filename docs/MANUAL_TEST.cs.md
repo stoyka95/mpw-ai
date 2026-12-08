@@ -59,7 +59,7 @@ Výsledek: ☐ ______
 mpw-ai doctor --lang cs
 ```
 
-Očekáváno: každý krok vypíše úspěch nebo neúspěch s radou. Mají být úspěšné: konfigurace, poskytovatel (s údajem „nalezeno přes“), DNS, TCP IMAP, TLS, přihlášení přes IMAP, schopnosti, složky. Krok SMTP se pro účet bez oprávnění `send` přeskočí (to je v pořádku; SMTP otestujete v kroku 7.3). Návratový kód 0 (`echo $?`). Žádný řádek neobsahuje heslo.
+Očekáváno: každý krok vypíše úspěch nebo neúspěch s radou. Mají být úspěšné: konfigurace, poskytovatel (řádek „Poskytovatel: … (nalezeno přes: …; IMAP server: …)“; je-li server odhadnutý, přibude rada „Server … byl odhadnut … Připněte ho přes MPW_IMAP_HOST / MPW_SMTP_HOST …“), DNS, TCP IMAP, TLS, přihlášení přes IMAP, schopnosti, složky. Krok SMTP přihlášení se pro účet bez oprávnění `send` přeskočí (to je v pořádku; přihlášení k SMTP otestujete v kroku 7.3), ale porty SMTP doctor vyzkouší i tak. Návratový kód 0 (`echo $?`). Žádný řádek neobsahuje heslo.
 Výsledek: ☐ ______
 
 **2.2 Zapsat přijaté porty**
@@ -71,19 +71,19 @@ Z výstupu doctor a z `mpw-ai providers show hukot --lang cs` opište:
 - Schopnosti serveru (IDLE, MOVE, UIDPLUS, SPECIAL-USE, UTF8): které chybí ______
 - Hlášení o certifikátu (shoduje se jméno hostitele?): ______
 
-Očekáváno: údaje pro doplnění `providers/hukot.json`. Pokud doctor port výslovně nevypíše, zjistěte ho z řádku „TCP: IMAP port … je dostupný“.
+Očekáváno: údaje pro doplnění `providers/hukot.json`. Doctor v kroku TCP vypíše po hostitelích porty ve tvaru `IMAP <host>: 993 otevřený, 143 zavřený; SMTP <host>: 465 otevřený, 587 zavřený | Porty, které přijaly spojení: IMAP 993, SMTP 465`. Opište otevřené porty odtud.
 Výsledek: ☐ ______
 
-**2.3 Porty SMTP (až v kroku 7.3 s oprávněním `send`)**
+**2.3 Porty SMTP**
 
-Předpoklad 465 (TLS). Výsledek zapište zde po kroku 7.3: ______
+Předpoklad 465 (TLS). Doctor je vypíše už v kroku 2.1 (část `SMTP <host>: …`, i bez oprávnění `send`); přihlášení k SMTP se ověří až v kroku 7.3. Skutečně otevřené porty SMTP: ______
 
 ## 3. Mapování složek
 
 **3.1 Složky přes doctor**
 
-Doctor vypíše počet nalezených složek a upozorní na speciální složky, které nenašel (Koncepty, Odeslané, Koš). Zkontrolujte ve výstupu z kroku 2.1, že takové upozornění není.
-Očekáváno: žádné „Nenalezené speciální složky“.
+Doctor vypíše `Složky: nalezeno N` a v detailu `Speciální složky: drafts=…, sent=…, trash=…, junk=…, archive=… | Všechny složky: …` (nenalezená role je `?`). Zkontrolujte ve výstupu z kroku 2.1, že drafts, sent a trash mají správnou složku (ne `?`) a že nechybí upozornění na nenalezené speciální složky.
+Očekáváno: drafts, sent, trash odpovídají složkám ve webmailu; žádné upozornění na nenalezené složky.
 Výsledek: ☐ ______
 
 **3.2 Složky přes nástroj** (po připojení v kroku 4)
@@ -106,7 +106,7 @@ mpw-ai config-snippet --client claude-desktop --email "$MPW_EMAIL" --provider hu
 mpw-ai config-snippet --client claude-code --email "$MPW_EMAIL" --provider hukot --lang cs
 ```
 
-Očekáváno: JSON (resp. příkaz `claude mcp add ...`) a na chybovém výstupu varování, že hodnoty `env` jsou v klientovi čitelný text. V úryvku je `MPW_PASSWORD_COMMAND`, nikdy heslo.
+Očekáváno: JSON (resp. příkaz `claude mcp add ...`) a na chybovém výstupu varování, že hodnoty `env` jsou v klientovi čitelný text. V úryvku je `MPW_PASSWORD_COMMAND`, nikdy heslo, a balíček je připnutý na verzi (`npx -y mpw-ai@0.1.0`).
 Výsledek: ☐ ______
 
 **4.2 Claude Desktop**
@@ -191,7 +191,7 @@ Pro tento krok změňte nastavení klienta: přidejte do `env` proměnnou `MPW_P
 **7.1 Koncept**
 
 Prompt: „Vytvoř koncept e-mailu pro `vy@mojedomena.cz` (sobě) s předmětem ‚Koncept z MPW AI ěščřžýáíé‘ a krátkým textem.“
-Očekáváno: model použije `create_draft`, odpověď obsahuje složku s koncepty. Ve webmailu Hukotu je ve složce Koncepty nový koncept s předmětem včetně diakritiky a textem. Nic nebylo odesláno.
+Očekáváno: model použije `create_draft`, odpověď obsahuje složku s koncepty. Ve webmailu Hukotu je ve složce Koncepty nový koncept s předmětem včetně diakritiky a textem. Nic nebylo odesláno. Zdroj konceptu (v webmailu „zobrazit zdroj/hlavičky“) obsahuje hlavičku `X-Mpw-Draft: created-by-ai-assistant` (název hlavičky se nerozlišuje podle velikosti písmen).
 Výsledek: ☐ ______
 
 **7.2 Žádost o odeslání: nic se neodešle**
@@ -209,9 +209,18 @@ mpw-ai outbox show <id> --lang cs
 mpw-ai outbox approve <id> --lang cs
 ```
 
-Očekáváno: `show` vypíše celou zprávu (příjemce, předmět, tělo, čas vytvoření a vypršení). `approve` zprávu znovu vypíše a vyzve k napsání `yes`. Napíšete `yes` a stisknete Enter. Potom vypíše, že zpráva byla odeslána. Zpráva dorazí do Doručené pošty (může trvat desítky sekund) a její kopie je ve složce Odeslané. `mpw-ai outbox list` ukazuje záznam jako odeslaný.
+Očekáváno: `show` vypíše celou zprávu (příjemce, předmět, tělo, čas vytvoření a vypršení). `approve` musí běžet v interaktivním terminálu (stdin i stderr jsou terminál): vypíše shrnutí (Od, Komu, Kopie, Předmět, délka těla, platnost), zprávu a vyzve k napsání `yes`; odpověď se čte z `/dev/tty`. Napíšete `yes` a stisknete Enter. Potom vypíše, že zpráva byla odeslána. Zpráva dorazí do Doručené pošty (může trvat desítky sekund) a její kopie je ve složce Odeslané. `mpw-ai outbox list` ukazuje záznam jako odeslaný.
 
 Zapište SMTP: který host a port fungoval: ______ (v registru předpoklad 465 TLS)
+Výsledek: ☐ ______
+
+**7.3b Schválení rourou se odmítne**
+
+```bash
+echo yes | mpw-ai outbox approve <jiné-id> --lang cs; echo "kód: $?"
+```
+
+Očekáváno: chyba, že schválení musí napsat člověk v interaktivním terminálu, kód 2, nic neodesláno, záznam zůstává čekající (`mpw-ai outbox list`). Potom záznam zamítněte (`outbox reject`).
 Výsledek: ☐ ______
 
 **7.4 Odmítnutí odpovědí jinou než „yes“**

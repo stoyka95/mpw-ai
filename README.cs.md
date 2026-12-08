@@ -36,7 +36,7 @@ npm run build
 node dist/index.js --version
 ```
 
-Příkaz `mpw-ai` pak můžete nahradit zápisem `node /cesta/k/mpw-ai/dist/index.js`. Až bude balíček na npm, bude stačit `npx -y mpw-ai`.
+Příkaz `mpw-ai` pak můžete nahradit zápisem `node /cesta/k/mpw-ai/dist/index.js`. Až bude balíček na npm, bude stačit `npx -y mpw-ai`. Úryvky z `mpw-ai config-snippet` a `init` verzi připínají (např. `npx -y mpw-ai@0.1.0`).
 
 **Heslo nikdy nepište do konfigurace klienta ani na příkazový řádek.** Hodnoty v sekci `env` klientů se ukládají jako čitelný text. Použijte `MPW_PASSWORD_COMMAND` (např. `pass show mail/work`); příkaz se spouští bez shellu a jeho výstup je heslo. Pokud server nemá žádný správce hesel, viz [docs/MANUAL_TEST.cs.md](docs/MANUAL_TEST.cs.md) (proměnná nastavená v relaci).
 
@@ -169,6 +169,7 @@ export MPW_IMAP_HOST=imap.mojedomena.cz   # nebo wesX.imap.wedos.net
 | `MPW_USERNAME`                                                     | přihlašovací jméno, pokud se liší od adresy                  |
 | `MPW_PASSWORD` nebo `MPW_PASSWORD_COMMAND`                         | heslo, nebo příkaz, jehož výstup je heslo                    |
 | `MPW_PROVIDER`                                                     | ID poskytovatele (např. `hukot`); jinak autodetekce          |
+| `MPW_TRUSTED_AUTHSERV_IDS`                                         | Další důvěryhodná `authserv-id`, oddělená čárkou             |
 | `MPW_IMAP_HOST`, `MPW_IMAP_PORT`, `MPW_SMTP_HOST`, `MPW_SMTP_PORT` | ruční přepsání                                               |
 | `MPW_PERMISSIONS`                                                  | `read` (výchozí), `draft`, `organize`, `trash`, `send`       |
 | `MPW_LANG`                                                         | `cs` nebo `en` (jazyk hlášek v terminálu)                    |
@@ -193,7 +194,7 @@ Soubor `~/.config/mpw-ai/config.json` (Linux, macOS), `%APPDATA%\mpw-ai\config.j
 }
 ```
 
-`auth` je buď `passwordEnv` (název proměnné s heslem), nebo `passwordCommand`. Neplatné nebo neznámé klíče skončí srozumitelnou chybou s cestou k problémovému poli. Vypnutí ověření certifikátu (`insecureTls`) je možné jen výslovně pro konkrétní účet a při každém spuštění se zapíše varování.
+`auth` je buď `passwordEnv` (název proměnné s heslem), nebo `passwordCommand`. Neplatné nebo neznámé klíče skončí srozumitelnou chybou s cestou k problémovému poli. Vypnutí ověření certifikátu (`insecureTls`) je možné jen výslovně pro konkrétní účet, jen s explicitním `imap.host` (a `smtp.host`, má-li účet oprávnění `send`), a při každém spuštění se zapíše varování. Proměnná prostředí, která by ověření TLS vypnula, neexistuje; self-signed servery vyžadují konfigurační soubor.
 
 ## Bezpečnostní model
 
@@ -205,8 +206,10 @@ Co MPW AI dělá:
 - Čtení zprávy nenastaví příznak „přečteno“ (čte se bez vedlejších účinků).
 - Tělo zprávy se z HTML převede na text: odstraní se skryté prvky, komentáře, obrázky, neviditelné a řídicí znaky. Odkazy se zobrazí jako `text <doména>` a nikdy se neotevírají.
 - Celé tělo je v ohrazení s náhodnou hranicí a před ním stojí věta, že jde o nedůvěryhodný obsah.
-- `assessment` ke každé zprávě obsahuje SPF/DKIM/DMARC z hlavičky (jinak `unknown`), neshodu Reply-To, podezřelé zobrazované jméno a signály pokusu o injekci. Nic z toho zprávu neblokuje.
-- `request_send` jen zapíše zprávu do fronty. Odeslání schvalujete příkazem `mpw-ai outbox approve <id>`, který zobrazí celou zprávu, ověří kontrolní součet a vyžaduje napsání `yes`. Zpráva čeká nejvýše 24 hodin, odesílá se jen text (bez HTML a příloh) a od vaší adresy.
+- `assessment` ke každé zprávě obsahuje SPF/DKIM/DMARC z hlavičky `Authentication-Results`, neshodu Reply-To, podezřelé zobrazované jméno a signály pokusu o injekci. Nic z toho zprávu neblokuje. Hlavičce se věří jen tehdy, když se její `authserv-id` shoduje s registrovatelnou doménou IMAP serveru (nebo je jejím poddoménou) anebo je v `trustedAuthservIds` (konfigurace účtu) či `MPW_TRUSTED_AUTHSERV_IDS` (proměnná prostředí, čárkou oddělený seznam). Jinak je spf/dkim/dmarc `unknown`. Příklad pro Gmail: `"trustedAuthservIds": ["google.com"]` (neověřeno: id v hlavičce Gmailu bývá spíše `mx.google.com`, zkontrolujte skutečnou zprávu).
+- Texty mimo ohrazené tělo jsou také nedůvěryhodné: odesílatel a předmět ve výsledcích hledání, názvy a typy příloh a názvy složek se čistí (neviditelné znaky pryč, jeden řádek, omezená délka) a při podezření nesou `signals`. Úryvky (snippets) nejsou v JSON, jdou v samostatném ohrazeném bloku a u zpráv se signály injekce se vynechávají.
+- Drafty nesou hlavičku `X-MPW-Draft: created-by-ai-assistant`. Přesun do složky Spam/Junk nebo Koš (i do jejích podsložek) přes `move_messages` vyžaduje oprávnění `trash`.
+- `request_send` jen zapíše zprávu do fronty. Odeslání schvalujete příkazem `mpw-ai outbox approve <id>`, který musí spustit člověk v interaktivním terminálu: vypíše shrnutí (Od, Komu, Kopie, Předmět, délka těla, platnost) a zprávu, ověří kontrolní součet, znovu zkontroluje příjemce (limity, `allowedRecipientDomains`) i to, že `From` je stále adresa účtu, a vyžaduje napsání `yes`. Odpověď se čte z řídicího terminálu (`/dev/tty`), ne ze stdin: `echo yes | mpw-ai outbox approve <id>` se odmítne s kódem 2 a nic se neodešle. Výlučný zámek brání dvojímu odeslání. Model, který umí ovládat pseudo-terminál, mimo tuto záruku zůstává (viz model hrozeb). Zpráva čeká nejvýše 24 hodin, odesílá se jen text (bez HTML a příloh) a od vaší adresy.
 - Limity příjemců a odesílání za hodinu, omezení složek, audit log bez těl zpráv, trvalé mazání neexistuje.
 
 Co MPW AI **nezaručuje**:
@@ -216,6 +219,10 @@ Co MPW AI **nezaručuje**:
 - Hodnoty `env` v konfiguraci klienta jsou na disku čitelné.
 - Projekt nebyl nezávisle auditován.
 
+## Autodetekce a připnutí serveru
+
+Autodetekce (doména, MX, autoconfig, SRV, sondování) je pohodlí, ne záruka. Hostitelé nalezení přes DNS nebo autoconfig se u heuristických výsledků odmítnou, pokud míří na privátní, loopback nebo link-local adresy, a každý heuristický výsledek se zapíše jako varování. U důležité schránky **server připněte**: `imap.host` (a `smtp.host`) v konfiguraci nebo `MPW_IMAP_HOST` / `MPW_SMTP_HOST`. `doctor` na odhadnutý server upozorní.
+
 ## Diagnostika: `doctor`
 
 ```bash
@@ -223,7 +230,7 @@ mpw-ai doctor --lang cs
 mpw-ai doctor --account work --lang cs
 ```
 
-Příkaz projde krok za krokem: načtení konfigurace, určení poskytovatele (a čím byl nalezen), DNS, TCP porty, TLS certifikát, přihlášení přes IMAP, schopnosti serveru, složky a (pokud má účet oprávnění `send`) přihlášení k SMTP bez odeslání. Každý neúspěšný krok má radu, co dělat. Návratový kód je 1, pokud některý krok selhal. Heslo se nikdy nevypisuje.
+Příkaz projde krok za krokem: načtení konfigurace, určení poskytovatele (čím byl nalezen a jaký IMAP server se použil; byl-li server jen odhadnut, doctor doporučí ho připnout), DNS, TCP porty (po hostitelích vypíše, které porty IMAP a SMTP jsou otevřené nebo zavřené, a které přijaly spojení), TLS certifikát, přihlášení přes IMAP, schopnosti serveru, složky (vč. mapování speciálních složek) a (pokud má účet oprávnění `send`) přihlášení k SMTP bez odeslání. Každý neúspěšný krok má radu, co dělat. Návratový kód je 1, pokud některý krok selhal. Heslo se nikdy nevypisuje.
 
 ## Přidání poskytovatele
 

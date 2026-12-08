@@ -20,7 +20,7 @@ MPW AI ("MCP for Webmail") works with any standard IMAP/SMTP mailbox. It puts Cz
                                              |
         - - - - - - - - - - - - - - - - - - -|- - - - - - - - - - - - - - - - -
         outside the LLM:  you run `mpw-ai outbox approve <id>` in a terminal
-        (shows the full message, asks for "yes", then sends via SMTP)
+        (a human at an interactive terminal: shows the message, asks for "yes", then sends via SMTP)
 ```
 
 - Email content is untrusted input from a stranger. It is wrapped, cleaned and flagged before the model sees it.
@@ -39,7 +39,7 @@ npm run build
 node dist/index.js --help
 ```
 
-In the client examples below, replace `npx -y mpw-ai` with `node /absolute/path/to/mpw-ai/dist/index.js` until the package is published. After publication the `npx` form works as written. Requires Node.js 20 or newer.
+In the client examples below, replace `npx -y mpw-ai` (snippets printed by `mpw-ai config-snippet` and `init` pin the version, for example `npx -y mpw-ai@0.1.0`) with `node /absolute/path/to/mpw-ai/dist/index.js` until the package is published. After publication the `npx` form works as written. Requires Node.js 20 or newer.
 
 ## Quickstart (about 60 seconds)
 
@@ -123,6 +123,8 @@ Generated from `providers/*.json` (also: `mpw-ai providers list`, `mpw-ai provid
 
 If no provider is set, MPW AI tries to detect one from the address domain, MX record, Mozilla autoconfig and SRV records, and finally probing. `doctor` tells you how it was found.
 
+Autodetection is a convenience, not a trust anchor. Hosts found through DNS, autoconfig, SRV or probing are refused when they resolve to private, loopback or link-local addresses, and a heuristic result is logged with a warning. For a mailbox that matters, **pin the server** with `imap.host` (and `smtp.host`) in the config or `MPW_IMAP_HOST` / `MPW_SMTP_HOST`; `doctor` prints a hint whenever the host was guessed.
+
 ## Configuration
 
 ### Quick mode (one mailbox, environment only)
@@ -139,6 +141,7 @@ If no provider is set, MPW AI tries to detect one from the address domain, MX re
 | `MPW_LANG`                                                         | `cs` or `en`, language of CLI messages.                                  |
 | `MPW_CONFIG`                                                       | Path to the config file (file mode).                                     |
 | `MPW_STATE_DIR`                                                    | Where the outbox and audit log live.                                     |
+| `MPW_TRUSTED_AUTHSERV_IDS`                                         | Extra trusted `Authentication-Results` server ids, comma separated.      |
 
 ### File mode (several accounts)
 
@@ -160,20 +163,23 @@ Default path: `~/.config/mpw-ai/config.json` (respects `XDG_CONFIG_HOME`), `%APP
 ```
 
 - `auth` takes exactly one of `passwordEnv` (name of an environment variable) or `passwordCommand` (a command, or an argument array, whose stdout is the password). A plain `password` field is rejected on purpose. MPW AI never writes your password to disk.
-- Optional per account: `username`, `imap`/`smtp` overrides, `folders.allow`/`folders.deny`, `allowedRecipientDomains`.
+- Optional per account: `username`, `imap`/`smtp` overrides, `folders.allow`/`folders.deny`, `allowedRecipientDomains`, `trustedAuthservIds` (see below).
 - Limits: `searchMax`, `bodyMaxChars` (hard cap for message bodies), `sendPerHour`, `maxRecipients`, `toolCallsPerMinute`.
-- Warning: `"insecureTls": true` turns off certificate validation for that account and makes man-in-the-middle attacks possible. It is off by default and logs a warning at every start. If `doctor` reports a certificate name mismatch, prefer the provider's canonical hostname.
+- Warning: `"insecureTls": true` turns off certificate validation for that account and makes man-in-the-middle attacks possible. It is off by default and logs a warning at every start. The config is rejected unless `imap.host` is set explicitly (and `smtp.host` when the account has the `send` permission), so certificate validation can never be switched off for an auto-detected host. There is no environment variable that disables TLS validation; self-signed servers need a config file. If `doctor` reports a certificate name mismatch, prefer the provider's canonical hostname.
+- `trustedAuthservIds` (optional list per account, or env `MPW_TRUSTED_AUTHSERV_IDS`, comma separated): see "Security model". Example for Gmail: `"trustedAuthservIds": ["google.com"]`. Unverified: Gmail's `Authentication-Results` id is commonly `mx.google.com`, so check a real message header and adjust.
 
 ## Security model
 
 Email content is untrusted input from a stranger. The protection is mostly structural:
 
 - Read-only by default. Tools for permissions you did not grant are never registered.
-- Sending goes through the outbox. `request_send` writes a pending record (plain text only, `From` is always the account address, recipient and hourly limits apply, entries expire after 24 hours). A human runs `mpw-ai outbox approve <id>` in a terminal: it prints the whole message, re-checks the content hash, asks for `yes`, sends, and stores a copy in the Sent folder.
-- Deleting only moves to trash. There is no expunge and no permanent delete.
+- Sending goes through the outbox. `request_send` writes a pending record (plain text only, `From` is always the account address, recipient and hourly limits apply, entries expire after 24 hours). A human runs `mpw-ai outbox approve <id>` in an interactive terminal: it prints a summary (From, To, Cc, Subject, body length, expiry) and the message, re-checks the content hash, re-validates the recipients (limits, `allowedRecipientDomains`) and that `From` is still the account address, asks for `yes`, takes an exclusive lock so the message cannot be sent twice, sends, and stores a copy in the Sent folder. The answer is read from the controlling terminal (`/dev/tty`), never from stdin: `echo yes | mpw-ai outbox approve <id>` is refused with exit code 2 and nothing is sent. A model that can drive a pseudo-terminal is outside this guarantee, see the threat model.
+- Deleting only moves to trash. There is no expunge and no permanent delete. Moving mail to the Junk or Trash folder (or anything below them) with `move_messages` also needs the `trash` permission.
+- Drafts carry the header `X-MPW-Draft: created-by-ai-assistant`, so they can be recognised in the mailbox.
 - Reading does not set the `\Seen` flag and loads no remote content or images.
 - Message bodies are cleaned (hidden text, scripts, invisible and bidirectional Unicode characters and tag characters are removed), links show their real domain, and the result is wrapped in a random per-response boundary with a warning line.
-- Each message carries an `assessment`: SPF/DKIM/DMARC from `Authentication-Results` (or `unknown`), Reply-To mismatch, display-name spoofing and injection-pattern signals. These never block anything.
+- Each message carries an `assessment`: SPF/DKIM/DMARC from `Authentication-Results`, Reply-To mismatch, display-name spoofing and injection-pattern signals. These never block anything. `Authentication-Results` is believed only when its authserv-id equals (or is a subdomain of) the registrable domain of the IMAP host, or an entry of `trustedAuthservIds` / `MPW_TRUSTED_AUTHSERV_IDS`; otherwise spf/dkim/dmarc are `unknown` and the assessment says so. A header that arrived from the sending side cannot vouch for itself.
+- Text outside the fenced body is untrusted too: search results (`from`, `subject`), attachment names and types, and folder names are sanitised (invisible characters removed, one line, length-capped) and carry `signals` when they look like injection. Search snippets are not part of the JSON; they come in a separate fenced block and are left out for messages with injection signals.
 - Folder allow/deny rules apply to all tools. Message ids include `uidValidity` and go stale safely.
 - TLS is validated by default. An audit log (JSONL, no message bodies) is written to the state directory.
 
@@ -187,7 +193,7 @@ Things MPW AI does not protect against: a model that you gave `draft`, `organize
 mpw-ai doctor [--account <id>] [--lang cs|en]
 ```
 
-Checks, with a plain-language hint for each failure: configuration, provider and how it was detected, DNS, TCP ports, TLS certificate, IMAP login (wrong password, IMAP disabled, app password required, rate blocking), server capabilities, folder list and special-folder mapping (including Czech names such as Koncepty, Odeslané, Koš), and SMTP login without sending anything.
+Checks, with a plain-language hint for each failure: configuration, provider and how it was detected (with the resolved IMAP host and, if the host was guessed, a hint to pin it), DNS, TCP ports (it prints which IMAP and SMTP ports are open or closed per host and which accepted a connection), TLS certificate, IMAP login (wrong password, IMAP disabled, app password required, rate blocking), server capabilities, folder list and special-folder mapping (including Czech names such as Koncepty, Odeslané, Koš), and SMTP login without sending anything.
 
 Other commands: `mpw-ai init` (guided setup, never asks for a password), `mpw-ai config-snippet`, `mpw-ai providers list|show <id>`, `mpw-ai outbox list|show|approve|reject`, `mpw-ai --version`.
 

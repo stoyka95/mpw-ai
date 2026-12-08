@@ -35,6 +35,17 @@ export interface SmtpSender {
   close(): void;
 }
 
+const MESSAGE_ID_RE = /^<[^<>\s]{1,250}@[^<>\s]{1,250}>$/;
+
+/**
+ * Normalises a Message-ID to `<local@domain>` form (brackets are added when missing).
+ * Returns undefined for anything that is not exactly one message-id (CR/LF, spaces, extra headers, ...).
+ */
+export function normalizeMessageId(value: string): string | undefined {
+  const bracketed = value.startsWith('<') ? value : `<${value}>`;
+  return MESSAGE_ID_RE.test(bracketed) ? bracketed : undefined;
+}
+
 /** Builds the exact RFC 822 bytes (text/plain, UTF-8). No attachments, no HTML. */
 export async function buildRfc822(
   msg: OutgoingMessage,
@@ -49,8 +60,13 @@ export async function buildRfc822(
     disableFileAccess: true,
     disableUrlAccess: true,
   };
-  if (msg.inReplyTo) mail.inReplyTo = msg.inReplyTo;
-  if (msg.references && msg.references.length > 0) mail.references = msg.references;
+  // Defense in depth: values that are not a single message-id are dropped, never written as headers.
+  const inReplyTo = msg.inReplyTo ? normalizeMessageId(msg.inReplyTo) : undefined;
+  if (inReplyTo) mail.inReplyTo = inReplyTo;
+  const references = (msg.references ?? [])
+    .map((r) => normalizeMessageId(r))
+    .filter((r): r is string => r !== undefined);
+  if (references.length > 0) mail.references = references;
   if (opts?.messageId) mail.messageId = opts.messageId;
   if (opts?.date) mail.date = opts.date;
   if (opts?.extraHeaders && Object.keys(opts.extraHeaders).length > 0)

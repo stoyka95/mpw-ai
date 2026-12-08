@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Security
+
+- `outbox approve` works only for a human at an interactive terminal (answer read from `/dev/tty`, piped input refused with exit 2); exclusive per-entry lock against double sending; recipients and `From` re-validated at approval; the approval view shows every invisible character and a summary next to the prompt.
+- `Authentication-Results` is trusted only when its authserv-id matches the IMAP host's registrable domain or `trustedAuthservIds` / `MPW_TRUSTED_AUTHSERV_IDS`; otherwise SPF/DKIM/DMARC are `unknown`.
+- Search subjects/senders, attachment names and folder names are sanitised and carry `signals`; search snippets are returned in a separate fenced block.
+- Autodetection refuses private, loopback and link-local hosts; `insecureTls` requires an explicit `imap.host` (and `smtp.host` with `send`); there is no environment switch to disable TLS validation; `doctor` hints to pin the host.
+- Folder deny rules cover nested paths; moving to Junk/Trash needs the `trash` permission; drafts carry `X-MPW-Draft`.
+- Linear-time HTML/CSS handling with input caps (denial-of-service fix); `passwordCommand` gets a minimal environment.
+- `inReplyTo` must be a single Message-ID; invalid values are rejected on input and dropped when building the message.
+- Generated snippets pin the version (`npx -y mpw-ai@0.1.0`).
+- `doctor` prints open IMAP/SMTP ports per host and the special-folder mapping.
+
 ## [0.1.0] - Unreleased
 
 First development version. Not yet published on npm.

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { normalizeMessageId } from '../backend/smtp.js';
 
 const noLineBreaks = (v: string): boolean => !/[\r\n]/.test(v);
 
@@ -24,7 +25,9 @@ export const composeFields = {
     .string()
     .min(1)
     .max(500)
-    .refine(noLineBreaks, { message: 'Must be a single line.' })
+    .refine((v) => normalizeMessageId(v) !== undefined, {
+      message: 'Must be a single Message-ID such as <id@host> (no spaces, line breaks or extra headers).',
+    })
     .optional()
     .describe('Message-ID of the message being replied to (headers.messageId from get_message).'),
 };
