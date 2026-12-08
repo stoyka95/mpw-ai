@@ -38,21 +38,46 @@ export async function approveEntry(id: string, deps: ApproveDeps): Promise<'sent
     throw new MpwError('permission_denied', `Outbox entry ${id} is not pending (status: ${entry.status}).`);
   }
   if (outbox.isExpired(entry)) {
-    throw new MpwError('limit_exceeded', `Outbox entry ${id} has expired. Ask the assistant to create a new one.`);
+    throw new MpwError(
+      'limit_exceeded',
+      `Outbox entry ${id} has expired. Ask the assistant to create a new one.`,
+    );
   }
   if (!outbox.verify(entry)) {
-    audit.write({ tool: 'outbox_approve', account: entry.account, result: 'denied', errorCategory: 'tampered', outboxId: id });
-    throw new MpwError('permission_denied', `Outbox entry ${id} was modified after it was created (hash mismatch). Refusing to send.`);
+    audit.write({
+      tool: 'outbox_approve',
+      account: entry.account,
+      result: 'denied',
+      errorCategory: 'tampered',
+      outboxId: id,
+    });
+    throw new MpwError(
+      'permission_denied',
+      `Outbox entry ${id} was modified after it was created (hash mismatch). Refusing to send.`,
+    );
   }
   if (outbox.sentInLastHour(entry.account, id) >= limits.sendPerHour) {
-    throw new MpwError('limit_exceeded', `Send limit reached: ${limits.sendPerHour} messages per hour for account "${entry.account}".`, {
-      hint: 'Wait, or raise limits.sendPerHour in the config.',
-    });
+    throw new MpwError(
+      'limit_exceeded',
+      `Send limit reached: ${limits.sendPerHour} messages per hour for account "${entry.account}".`,
+      {
+        hint: 'Wait, or raise limits.sendPerHour in the config.',
+      },
+    );
   }
 
   if (entry.from.trim().toLowerCase() !== deps.account.email.trim().toLowerCase()) {
-    audit.write({ tool: 'outbox_approve', account: entry.account, result: 'denied', errorCategory: 'sender_mismatch', outboxId: id });
-    throw new MpwError('permission_denied', `Outbox entry ${id} has a sender that is not the address of account "${entry.account}". Refusing to send.`);
+    audit.write({
+      tool: 'outbox_approve',
+      account: entry.account,
+      result: 'denied',
+      errorCategory: 'sender_mismatch',
+      outboxId: id,
+    });
+    throw new MpwError(
+      'permission_denied',
+      `Outbox entry ${id} has a sender that is not the address of account "${entry.account}". Refusing to send.`,
+    );
   }
   checkRecipients(entry.to, entry.cc, limits, deps.account.allowedRecipientDomains);
 
@@ -61,9 +86,13 @@ export async function approveEntry(id: string, deps: ApproveDeps): Promise<'sent
 
   const release = outbox.lock(id);
   if (!release) {
-    throw new MpwError('permission_denied', `Outbox entry ${id} is already being approved by another process.`, {
-      hint: 'If a previous approval crashed while sending, check the Sent folder and then delete the stale .lock file in the outbox directory.',
-    });
+    throw new MpwError(
+      'permission_denied',
+      `Outbox entry ${id} is already being approved by another process.`,
+      {
+        hint: 'If a previous approval crashed while sending, check the Sent folder and then delete the stale .lock file in the outbox directory.',
+      },
+    );
   }
   try {
     // Re-read under the lock: another process may have sent it while the person was reading.
@@ -72,13 +101,22 @@ export async function approveEntry(id: string, deps: ApproveDeps): Promise<'sent
       throw new MpwError('permission_denied', `Outbox entry ${id} is not pending (status: ${fresh.status}).`);
     }
     if (!outbox.verify(fresh) || fresh.sha256 !== entry.sha256) {
-      throw new MpwError('permission_denied', `Outbox entry ${id} was modified while waiting for approval. Refusing to send.`);
+      throw new MpwError(
+        'permission_denied',
+        `Outbox entry ${id} was modified while waiting for approval. Refusing to send.`,
+      );
     }
     let sent: { messageId: string; raw: Buffer };
     try {
       sent = await deps.send(fresh);
     } catch (err) {
-      audit.write({ tool: 'outbox_approve', account: entry.account, result: 'error', errorCategory: 'send_failed', outboxId: id });
+      audit.write({
+        tool: 'outbox_approve',
+        account: entry.account,
+        result: 'error',
+        errorCategory: 'send_failed',
+        outboxId: id,
+      });
       throw err;
     }
     outbox.markSent(id, sent.messageId);
