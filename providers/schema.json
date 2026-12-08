@@ -1,0 +1,109 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MPW AI provider record",
+  "description": "Schema for providers/<id>.json (ARCHITECTURE.md section 4).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "name",
+    "country",
+    "match",
+    "imap",
+    "smtp",
+    "requirements",
+    "supported",
+    "notes",
+    "verified",
+    "source"
+  ],
+  "properties": {
+    "id": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+    "name": { "type": "string", "minLength": 1 },
+    "country": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[A-Z]{2}$" }
+    },
+    "match": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["domains", "mxPatterns"],
+      "properties": {
+        "domains": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "mxPatterns": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "imap": { "$ref": "#/$defs/endpointOrNull" },
+    "smtp": { "$ref": "#/$defs/endpointOrNull" },
+    "alternatives": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "imap": { "type": "array", "items": { "$ref": "#/$defs/partialEndpoint" } },
+        "smtp": { "type": "array", "items": { "$ref": "#/$defs/partialEndpoint" } }
+      }
+    },
+    "requirements": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["imapMustBeEnabled", "appPassword"],
+      "properties": {
+        "imapMustBeEnabled": { "$ref": "#/$defs/tristate" },
+        "appPassword": { "$ref": "#/$defs/tristate" },
+        "oauth": { "$ref": "#/$defs/tristate" }
+      }
+    },
+    "supported": { "type": "boolean" },
+    "notes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["en", "cs"],
+      "properties": {
+        "en": { "type": "string" },
+        "cs": { "type": "string" }
+      }
+    },
+    "verified": { "enum": ["yes", "partial", "no"] },
+    "source": {
+      "type": "array",
+      "items": { "type": "string", "format": "uri" }
+    },
+    "verifiedAt": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" }
+  },
+  "if": {
+    "properties": { "verified": { "enum": ["yes", "partial"] } },
+    "required": ["verified"]
+  },
+  "then": {
+    "properties": { "source": { "minItems": 1 } }
+  },
+  "$defs": {
+    "security": { "enum": ["tls", "starttls"] },
+    "endpoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["host", "port", "security"],
+      "properties": {
+        "host": { "type": "string", "minLength": 1 },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "security": { "$ref": "#/$defs/security" }
+      }
+    },
+    "partialEndpoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "host": { "type": "string", "minLength": 1 },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "security": { "$ref": "#/$defs/security" }
+      }
+    },
+    "endpointOrNull": {
+      "anyOf": [{ "$ref": "#/$defs/endpoint" }, { "type": "null" }]
+    },
+    "tristate": {
+      "anyOf": [{ "type": "boolean" }, { "const": "unknown" }]
+    }
+  }
+}

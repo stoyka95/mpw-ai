@@ -1,0 +1,17 @@
+{
+  "id": "icloud",
+  "name": "iCloud Mail",
+  "country": [],
+  "match": { "domains": ["icloud.com", "me.com", "mac.com"], "mxPatterns": [] },
+  "imap": { "host": "imap.mail.me.com", "port": 993, "security": "tls" },
+  "smtp": { "host": "smtp.mail.me.com", "port": 587, "security": "starttls" },
+  "requirements": { "imapMustBeEnabled": "unknown", "appPassword": "unknown" },
+  "supported": true,
+  "notes": {
+    "en": "Whether an app password is required is not verified. Please verify with `mpw-ai doctor` and send a PR if you confirm or correct this.",
+    "cs": "Zda je nutné heslo pro aplikace, není ověřeno. Ověřte prosím pomocí `mpw-ai doctor` a pošlete PR, pokud údaje potvrdíte nebo opravíte."
+  },
+  "verified": "partial",
+  "source": ["https://support.pipedrive.com/cs/article/how-can-i-find-my-imap-and-smtp-information"],
+  "verifiedAt": "2026-12-08"
+}

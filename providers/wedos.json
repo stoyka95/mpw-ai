@@ -1,0 +1,30 @@
+{
+  "id": "wedos",
+  "name": "Wedos",
+  "country": ["CZ"],
+  "match": { "domains": [], "mxPatterns": [] },
+  "imap": null,
+  "smtp": null,
+  "alternatives": {
+    "imap": [
+      { "port": 993, "security": "tls" },
+      { "port": 143, "security": "starttls" }
+    ],
+    "smtp": [
+      { "port": 465, "security": "tls" },
+      { "port": 587, "security": "starttls" }
+    ]
+  },
+  "requirements": { "imapMustBeEnabled": "unknown", "appPassword": "unknown" },
+  "supported": true,
+  "notes": {
+    "en": "Wedos hosts are per service: wesX.imap.wedos.net / wesX.smtp.wedos.net (X is a number), or imap.<domain> / smtp.<domain> for the customer's domain. The host cannot be preset: set MPW_IMAP_HOST, or rely on probing imap.<domain>. Old addresses like smtp-12345.m67.wedos.net are outdated. Ports: IMAP 993 (TLS) or 143 (STARTTLS); SMTP 465 (TLS) or 587 (STARTTLS). Please verify with `mpw-ai doctor` and send a PR if you confirm or correct this.",
+    "cs": "Hostitelé Wedosu jsou určeni pro každou službu: wesX.imap.wedos.net / wesX.smtp.wedos.net (X je číslo), nebo imap.<doména> / smtp.<doména> pro doménu zákazníka. Hostitele nelze předvyplnit: nastavte MPW_IMAP_HOST, nebo použijte sondování imap.<doména>. Staré adresy typu smtp-12345.m67.wedos.net jsou zastaralé. Porty: IMAP 993 (TLS) nebo 143 (STARTTLS); SMTP 465 (TLS) nebo 587 (STARTTLS). Ověřte prosím pomocí `mpw-ai doctor` a pošlete PR, pokud údaje potvrdíte nebo opravíte."
+  },
+  "verified": "partial",
+  "source": [
+    "https://kb.wedos.com/en/e-mails/emails-smtp-pop3-imap/",
+    "https://blog.wedos.com/changes-to-dns-records-for-email-services"
+  ],
+  "verifiedAt": "2026-12-08"
+}

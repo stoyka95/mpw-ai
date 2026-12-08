@@ -1,0 +1,15 @@
+# secrets and local config
+.env*
+config.json
+!examples/**
+!examples/**/config.json
+
+# build / tooling
+dist/
+node_modules/
+coverage/
+*.log
+
+# runtime state
+outbox/
+audit*.jsonl

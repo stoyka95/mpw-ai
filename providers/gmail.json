@@ -1,0 +1,20 @@
+{
+  "id": "gmail",
+  "name": "Gmail",
+  "country": [],
+  "match": { "domains": ["gmail.com", "googlemail.com"], "mxPatterns": [] },
+  "imap": { "host": "imap.gmail.com", "port": 993, "security": "tls" },
+  "smtp": { "host": "smtp.gmail.com", "port": 465, "security": "tls" },
+  "alternatives": {
+    "smtp": [{ "port": 587, "security": "starttls" }]
+  },
+  "requirements": { "imapMustBeEnabled": "unknown", "appPassword": "unknown", "oauth": "unknown" },
+  "supported": true,
+  "notes": {
+    "en": "Requires an app password or OAuth; this was not verified in the survey. Please verify with `mpw-ai doctor` and send a PR if you confirm or correct this.",
+    "cs": "Vyžaduje heslo pro aplikace nebo OAuth; v průzkumu to ověřeno nebylo. Ověřte prosím pomocí `mpw-ai doctor` a pošlete PR, pokud údaje potvrdíte nebo opravíte."
+  },
+  "verified": "partial",
+  "source": ["https://eu.community.samsung.com/"],
+  "verifiedAt": "2026-12-08"
+}

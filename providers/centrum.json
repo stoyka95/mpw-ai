@@ -1,0 +1,20 @@
+{
+  "id": "centrum",
+  "name": "Centrum",
+  "country": ["CZ"],
+  "match": { "domains": ["centrum.cz", "atlas.cz", "volny.cz"], "mxPatterns": [] },
+  "imap": { "host": "imap.centrum.cz", "port": 993, "security": "tls" },
+  "smtp": { "host": "smtp.centrum.cz", "port": 465, "security": "tls" },
+  "alternatives": {
+    "smtp": [{ "port": 587, "security": "starttls" }]
+  },
+  "requirements": { "imapMustBeEnabled": "unknown", "appPassword": "unknown" },
+  "supported": true,
+  "notes": {
+    "en": "Alternative IMAP hosts for atlas.cz and volny.cz addresses: imap.atlas.cz and imap.volny.cz (port 993, TLS). For volny.cz addresses SMTP may use smtp.volny.cz. Source is a third-party guide. Please verify with `mpw-ai doctor` and send a PR if you confirm or correct this.",
+    "cs": "Alternativní IMAP hostitelé pro adresy atlas.cz a volny.cz: imap.atlas.cz a imap.volny.cz (port 993, TLS). U adres volny.cz může SMTP používat smtp.volny.cz. Zdrojem je průvodce třetí strany. Ověřte prosím pomocí `mpw-ai doctor` a pošlete PR, pokud údaje potvrdíte nebo opravíte."
+  },
+  "verified": "partial",
+  "source": ["https://bluemail.me/help/czech-email-providers/"],
+  "verifiedAt": "2026-12-08"
+}

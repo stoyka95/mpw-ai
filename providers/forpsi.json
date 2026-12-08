@@ -1,0 +1,21 @@
+{
+  "id": "forpsi",
+  "name": "Forpsi",
+  "country": ["CZ", "SK"],
+  "match": { "domains": [], "mxPatterns": [] },
+  "imap": { "host": "imap.forpsi.com", "port": 993, "security": "tls" },
+  "smtp": { "host": "smtp.forpsi.com", "port": 465, "security": "tls" },
+  "alternatives": {
+    "imap": [{ "port": 143, "security": "starttls" }],
+    "smtp": [{ "port": 587, "security": "starttls" }]
+  },
+  "requirements": { "imapMustBeEnabled": false, "appPassword": "unknown" },
+  "supported": true,
+  "notes": {
+    "en": "IMAP: imap.forpsi.com, port 993 (TLS); alternative port 143 (STARTTLS). SMTP: smtp.forpsi.com, port 465 (TLS); alternative port 587 (STARTTLS). The username is the full email address.",
+    "cs": "IMAP: imap.forpsi.com, port 993 (TLS); alternativně port 143 (STARTTLS). SMTP: smtp.forpsi.com, port 465 (TLS); alternativně port 587 (STARTTLS). Uživatelské jméno je celá e-mailová adresa."
+  },
+  "verified": "yes",
+  "source": ["https://support.forpsi.com/kb/a3395/"],
+  "verifiedAt": "2026-12-08"
+}

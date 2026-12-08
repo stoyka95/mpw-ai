@@ -1,0 +1,21 @@
+{
+  "id": "seznam",
+  "name": "Seznam",
+  "country": ["CZ"],
+  "match": { "domains": ["seznam.cz", "email.cz", "post.cz", "spoluzaci.cz"], "mxPatterns": [] },
+  "imap": { "host": "imap.seznam.cz", "port": 993, "security": "tls" },
+  "smtp": { "host": "smtp.seznam.cz", "port": 465, "security": "tls" },
+  "requirements": { "imapMustBeEnabled": true, "appPassword": "unknown" },
+  "supported": true,
+  "notes": {
+    "en": "IMAP access must be enabled in the mailbox settings first. With two-factor authentication an app password is probably needed (not verified). Please verify with `mpw-ai doctor` and send a PR if you confirm or correct this.",
+    "cs": "Přístup IMAP je nutné nejprve povolit v nastavení schránky. Při dvoufázovém ověření pravděpodobně potřebujete heslo pro aplikace (neověřeno). Ověřte prosím pomocí `mpw-ai doctor` a pošlete PR, pokud údaje potvrdíte nebo opravíte."
+  },
+  "verified": "partial",
+  "source": [
+    "https://www.getmailbird.com/setup/access-seznam-cz-via-imap-smtp",
+    "https://bluemail.me/help/czech-email-providers/",
+    "https://www.svetandroida.cz/seznam-cz-android/"
+  ],
+  "verifiedAt": "2026-12-08"
+}

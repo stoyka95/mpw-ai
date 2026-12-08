@@ -1,0 +1,6 @@
+dist
+node_modules
+coverage
+package-lock.json
+# Binding contract docs are maintained by hand (formatting would rewrite their code blocks).
+docs

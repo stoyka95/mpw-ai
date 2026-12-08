@@ -1,0 +1,16 @@
+{
+  "id": "active24",
+  "name": "Active24",
+  "country": ["CZ"],
+  "match": { "domains": [], "mxPatterns": [] },
+  "imap": null,
+  "smtp": null,
+  "requirements": { "imapMustBeEnabled": "unknown", "appPassword": "unknown" },
+  "supported": true,
+  "notes": {
+    "en": "The host email.active24.com is reported for both IMAP and SMTP, but the ports are unknown and must be probed. The only source is a third-party PDF (Seduo.cz), so this record is unverified. Please verify with `mpw-ai doctor` and send a PR if you confirm or correct this.",
+    "cs": "Hostitel email.active24.com se uvádí pro IMAP i SMTP, porty nejsou známy a je nutné je sondovat. Jediným zdrojem je PDF třetí strany (Seduo.cz), proto je tento záznam neověřený. Ověřte prosím pomocí `mpw-ai doctor` a pošlete PR, pokud údaje potvrdíte nebo opravíte."
+  },
+  "verified": "no",
+  "source": []
+}

@@ -1,0 +1,16 @@
+{
+  "id": "outlook",
+  "name": "Outlook.com / Hotmail",
+  "country": [],
+  "match": { "domains": ["outlook.com", "hotmail.com", "live.com"], "mxPatterns": [] },
+  "imap": null,
+  "smtp": null,
+  "requirements": { "imapMustBeEnabled": "unknown", "appPassword": "unknown", "oauth": "unknown" },
+  "supported": false,
+  "notes": {
+    "en": "Not supported in the MVP. It presumably requires OAuth2 (unverified); see the roadmap. Please verify with `mpw-ai doctor` and send a PR if you confirm or correct this.",
+    "cs": "V MVP není podporováno. Pravděpodobně vyžaduje OAuth2 (neověřeno); viz plán rozvoje. Ověřte prosím pomocí `mpw-ai doctor` a pošlete PR, pokud údaje potvrdíte nebo opravíte."
+  },
+  "verified": "no",
+  "source": []
+}

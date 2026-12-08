@@ -1,0 +1,20 @@
+{
+  "id": "hukot",
+  "name": "Hukot",
+  "country": ["CZ"],
+  "match": { "domains": [], "mxPatterns": [] },
+  "imap": { "host": "mail.hukot.net", "port": 993, "security": "tls" },
+  "smtp": { "host": "mail.hukot.net", "port": 465, "security": "tls" },
+  "requirements": { "imapMustBeEnabled": "unknown", "appPassword": "unknown" },
+  "supported": true,
+  "notes": {
+    "en": "Host mail.hukot.net is used for both IMAP and SMTP, with TLS on a dedicated port. The ports 993 and 465 are an ASSUMPTION (\"TLS on dedicated port\" per the tutorials), not confirmed. The MX hostname is not known, so mxPatterns is empty; set provider \"hukot\" explicitly. Please verify with `mpw-ai doctor` and send a PR if you confirm or correct this.",
+    "cs": "Hostitel mail.hukot.net se používá pro IMAP i SMTP, TLS na vyhrazeném portu. Porty 993 a 465 jsou PŘEDPOKLAD (\"TLS na vyhrazeném portu\" podle tutoriálů), nejsou potvrzeny. Hostname MX záznamu není znám, proto je mxPatterns prázdné; nastavte provider \"hukot\" explicitně. Ověřte prosím pomocí `mpw-ai doctor` a pošlete PR, pokud údaje potvrdíte nebo opravíte."
+  },
+  "verified": "partial",
+  "source": [
+    "https://www.hukot.net/community/en/tutorials/how-to-add-e-mail-account-in-outlook-2019-imap",
+    "https://www.hukot.net/community/en/tutorials/how-to-set-up-a-mailbox-in-the-bat-imap"
+  ],
+  "verifiedAt": "2026-12-08"
+}
