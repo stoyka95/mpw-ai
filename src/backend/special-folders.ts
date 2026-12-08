@@ -16,8 +16,8 @@ const SPECIAL_USE_FLAG: Record<SpecialRole, string> = {
 const NAME_FALLBACK: Record<SpecialRole, readonly string[]> = {
   drafts: ['Drafts', 'Koncepty', 'Rozepsané'],
   sent: ['Sent', 'Sent Items', 'Sent Messages', 'Odeslané', 'Odeslaná pošta'],
-  trash: ['Trash', 'Deleted Items', 'Deleted Messages', 'Koš', 'Odstraněné'],
-  junk: ['Junk', 'Spam', 'Nevyžádaná pošta'],
+  trash: ['Trash', 'Bin', 'Deleted', 'Deleted Items', 'Deleted Messages', 'Koš', 'Odstraněné'],
+  junk: ['Junk', 'Junk E-mail', 'Junk Email', 'Spam', 'Nevyžádaná pošta'],
   archive: ['Archive', 'Archiv'],
 };
 

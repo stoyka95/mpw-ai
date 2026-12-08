@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { classifyError } from '../errors.js';
+import { t } from '../i18n.js';
 import { mapSpecialFolders } from '../backend/special-folders.js';
 import { isFolderAllowed } from '../security/policy.js';
 import { toolResult } from './result.js';
@@ -44,13 +45,14 @@ export const accountStatusTool: ToolDefinition = {
       });
     } catch (err) {
       const e = classifyError(err);
+      const hint = e.hint ?? t(`error.${e.category}`, 'en');
       return toolResult({
         ...base,
         connected: false,
         error: {
           category: e.category,
           message: e.message.slice(0, 500),
-          ...(e.hint ? { hint: e.hint } : {}),
+          ...(hint ? { hint } : {}),
         },
       });
     }

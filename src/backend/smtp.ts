@@ -9,6 +9,7 @@
  * - With `raw` set, nodemailer sends the bytes untouched but reports a NEW random `info.messageId`
  *   that does not match the Message-ID header inside `raw`, so we read the id from the raw headers.
  */
+import net from 'node:net';
 import { createTransport } from 'nodemailer';
 import type { SMTPTransportOptions } from 'nodemailer';
 import addressparser from 'nodemailer/lib/addressparser';
@@ -35,14 +36,15 @@ export interface SmtpSender {
   close(): void;
 }
 
-const MESSAGE_ID_RE = /^<[^<>\s]{1,250}@[^<>\s]{1,250}>$/;
+const MESSAGE_ID_RE = /^<[\x21-\x3b\x3d\x3f-\x7e]{1,250}@[\x21-\x3b\x3d\x3f-\x7e]{1,250}>$/;
 
 /**
  * Normalises a Message-ID to `<local@domain>` form (brackets are added when missing).
- * Returns undefined for anything that is not exactly one message-id (CR/LF, spaces, extra headers, ...).
+ * Returns undefined for anything that is not exactly one message-id (CR/LF, spaces, control chars, extra headers, ...).
  */
 export function normalizeMessageId(value: string): string | undefined {
-  const bracketed = value.startsWith('<') ? value : `<${value}>`;
+  const trimmed = value.trim();
+  const bracketed = trimmed.startsWith('<') ? trimmed : `<${trimmed}>`;
   return MESSAGE_ID_RE.test(bracketed) ? bracketed : undefined;
 }
 
@@ -67,7 +69,8 @@ export async function buildRfc822(
     .map((r) => normalizeMessageId(r))
     .filter((r): r is string => r !== undefined);
   if (references.length > 0) mail.references = references;
-  if (opts?.messageId) mail.messageId = opts.messageId;
+  const customMessageId = opts?.messageId ? normalizeMessageId(opts.messageId) : undefined;
+  if (customMessageId) mail.messageId = customMessageId;
   if (opts?.date) mail.date = opts.date;
   if (opts?.extraHeaders && Object.keys(opts.extraHeaders).length > 0)
     mail.headers = { ...opts.extraHeaders };
@@ -99,19 +102,32 @@ export interface SmtpSenderOptions {
 
 const defaultFactory: SmtpTransportFactory = (options) => createTransport(options);
 
-/** The bare address of a `Name <a@b>` / `a@b` string, used for the SMTP envelope. */
+/** The bare address of a single `Name <a@b>` / `a@b` string, used for the SMTP envelope. */
 export function envelopeAddress(value: string): string {
   const parsed = addressparser(value);
-  for (const entry of parsed) {
-    if ('address' in entry && typeof entry.address === 'string' && entry.address) return entry.address;
+  if (parsed.length !== 1) {
+    throw new MpwError('config', 'Not a valid e-mail address.');
+  }
+  const entry = parsed[0];
+  if (
+    entry &&
+    'address' in entry &&
+    typeof entry.address === 'string' &&
+    entry.address.includes('@') &&
+    !/[\s\r\n]/.test(entry.address)
+  ) {
+    return entry.address;
   }
   throw new MpwError('config', 'Not a valid e-mail address.');
 }
 
 function readMessageId(raw: Buffer): string | undefined {
-  const headerEnd = raw.indexOf('\r\n\r\n');
-  const head = raw.subarray(0, headerEnd === -1 ? Math.min(raw.length, 16384) : headerEnd).toString('latin1');
-  const m = /^message-id:[ \t]*(<[^>\r\n]+>)/im.exec(head);
+  const crlf = raw.indexOf('\r\n\r\n');
+  const lf = raw.indexOf('\n\n');
+  const headerEnd =
+    crlf !== -1 && (lf === -1 || crlf < lf) ? crlf : lf !== -1 ? lf : Math.min(raw.length, 16384);
+  const head = raw.subarray(0, headerEnd).toString('latin1');
+  const m = /^message-id:(?:[ \t]|\r?\n[ \t]+)*(<[^>\r\n]+>)/im.exec(head);
   return m?.[1];
 }
 
@@ -131,6 +147,7 @@ export function createSmtpSender(opts: SmtpSenderOptions): SmtpSender {
   async function withTransport<T>(fn: (t: SmtpTransportLike) => Promise<T>): Promise<T> {
     const pass = await opts.getPassword();
     const { host, port, security } = opts.endpoint;
+    const sni = net.isIP(host) === 0 ? { servername: host } : {};
     const options: SMTPTransportOptions = {
       host,
       port,
@@ -138,9 +155,9 @@ export function createSmtpSender(opts: SmtpSenderOptions): SmtpSender {
       // or send over an unencrypted connection).
       secure: security === 'tls',
       requireTLS: security === 'starttls',
-      servername: host,
+      ...sni,
       auth: { user: opts.username, pass },
-      tls: { rejectUnauthorized: !opts.insecureTls, servername: host },
+      tls: { rejectUnauthorized: !opts.insecureTls, ...sni },
       logger: false,
       connectionTimeout: 20_000,
       greetingTimeout: 20_000,

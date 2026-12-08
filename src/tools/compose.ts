@@ -1,8 +1,6 @@
 import { z } from 'zod';
 import { normalizeMessageId } from '../backend/smtp.js';
 
-const noLineBreaks = (v: string): boolean => !/[\r\n]/.test(v);
-
 /** Input fields shared by create_draft and request_send. */
 export const composeFields = {
   to: z
@@ -18,7 +16,7 @@ export const composeFields = {
   subject: z
     .string()
     .max(500)
-    .refine(noLineBreaks, { message: 'The subject must be a single line.' })
+    .regex(/^[^\r\n]*$/, 'The subject must be a single line.')
     .describe('Subject line (single line).'),
   body: z.string().max(200_000).describe('Plain-text body. HTML and attachments are not supported.'),
   inReplyTo: z

@@ -54,12 +54,15 @@ export function tokenizeCommand(input: string): string[] {
 // Everything else - in particular MPW_PASSWORD and any other MPW_* variable - is withheld from the child.
 const PASSWORD_COMMAND_ENV_KEYS = [
   'PATH',
+  'PATHEXT',
   'HOME',
   'USER',
   'LOGNAME',
   'LANG',
   'LC_ALL',
   'TMPDIR',
+  'TEMP',
+  'TMP',
   'SystemRoot',
   'APPDATA',
   'LOCALAPPDATA',
@@ -67,10 +70,18 @@ const PASSWORD_COMMAND_ENV_KEYS = [
   'GNUPGHOME',
   'PASSWORD_STORE_DIR',
   'GPG_TTY',
+  'SSH_AUTH_SOCK',
   'DISPLAY',
   'WAYLAND_DISPLAY',
   'DBUS_SESSION_BUS_ADDRESS',
   'XDG_RUNTIME_DIR',
+  'XDG_CONFIG_HOME',
+  'XDG_DATA_HOME',
+  'BW_SESSION',
+  'BITWARDENCLI_APPDATA_DIR',
+  'OP_SERVICE_ACCOUNT_TOKEN',
+  'OP_ACCOUNT',
+  'OP_BIOMETRIC_UNLOCK_ENABLED',
 ] as const;
 
 /** The minimal environment handed to `auth.passwordCommand` (only variables that are set). */

@@ -18,6 +18,8 @@ async function defaultAsk(question: string): Promise<string> {
   const rl = createInterface({ input: process.stdin, output: process.stderr });
   try {
     return await rl.question(question);
+  } catch {
+    return '';
   } finally {
     rl.close();
   }
@@ -73,7 +75,11 @@ export async function runInit(
   );
 
   const effectiveProvider = provider ?? resolved.provider?.id;
-  const input = { email, ...(effectiveProvider ? { provider: effectiveProvider } : {}) };
+  const input = {
+    email,
+    ...(effectiveProvider ? { provider: effectiveProvider } : {}),
+    ...(resolved.heuristic ? { imapHost: resolved.imap.host } : {}),
+  };
   io.out('');
   io.out(t('init.env_header', lang));
   for (const [key, value] of Object.entries(snippetEnv(input))) io.out(`  ${key}=${value}`);

@@ -1,9 +1,18 @@
 #!/usr/bin/env node
 import { parseArgs } from './cli/args.js';
 import { consoleIo, UsageError } from './cli/io.js';
-import { classifyError, MpwError } from './errors.js';
+import { classifyError } from './errors.js';
 import { resolveLang, t, type Lang } from './i18n.js';
 import { log } from './log.js';
+
+const ALLOWED_OPTIONS: Record<string, ReadonlySet<string>> = {
+  serve: new Set(['lang', 'help', 'version']),
+  init: new Set(['lang', 'help', 'version', 'email', 'provider']),
+  doctor: new Set(['lang', 'help', 'version', 'account']),
+  providers: new Set(['lang', 'help', 'version']),
+  outbox: new Set(['lang', 'help', 'version']),
+  'config-snippet': new Set(['lang', 'help', 'version', 'client', 'email', 'provider', 'shell']),
+};
 
 /** Exit codes: 0 ok, 1 error, 2 usage error. Returns -1 when the process must keep running (serve). */
 async function main(argv: string[]): Promise<number> {
@@ -21,16 +30,22 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   }
 
+  const effectiveCommand = command ?? 'serve';
+  const allowed = ALLOWED_OPTIONS[effectiveCommand];
+  if (allowed) {
+    const unknown = Object.keys(options).filter((k) => !allowed.has(k));
+    if (unknown.length > 0) {
+      consoleIo.err(t('cli.unknown_option', lang, { option: `--${unknown[0]}` }));
+      return 2;
+    }
+  }
+
   try {
     switch (command) {
       case undefined:
       case 'serve': {
-        // `runServe` is the documented name; fall back to `serve` (current export of src/serve.ts).
-        const mod = (await import('./serve.js')) as Record<string, unknown>;
-        const run = (mod['runServe'] ?? mod['serve']) as (() => Promise<void>) | undefined;
-        if (typeof run !== 'function')
-          throw new MpwError('unknown', 'src/serve.ts exports no serve function.');
-        await run();
+        const { serve } = await import('./serve.js');
+        await serve();
         return -1; // keep running; the transport closes the process
       }
       case 'init':

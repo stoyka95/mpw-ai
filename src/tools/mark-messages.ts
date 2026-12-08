@@ -27,7 +27,9 @@ export const markMessagesTool: ToolDefinition = {
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   async handler(args: z.infer<z.ZodObject<typeof inputSchema>>, ctx) {
     if (args.seen === undefined && args.flagged === undefined) {
-      throw new MpwError('unsupported', 'Nothing to do: set `seen` and/or `flagged`.');
+      throw new MpwError('unsupported', 'Nothing to do: set `seen` and/or `flagged`.', {
+        hint: 'Provide `seen` (boolean) and/or `flagged` (boolean).',
+      });
     }
     const { accountId, refs } = resolveBulkRefs(args.ids);
     const account = ctx.account(accountId);

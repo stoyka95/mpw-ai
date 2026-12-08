@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import type { ZodError } from 'zod';
 import { MpwError } from '../errors.js';
+import { log } from '../log.js';
 import { configPath } from './paths.js';
 import { configFileSchema, PERMISSIONS, type AppConfig, type Endpoint, type Security } from './schema.js';
 
@@ -156,6 +157,13 @@ function fromFile(path: string): AppConfig {
 /** Env mode (MPW_EMAIL set) or file mode (configPath()). Throws MpwError('config') on any problem. */
 export async function loadConfig(env: Env = process.env): Promise<AppConfig> {
   const email = pick(env, 'MPW_EMAIL');
-  if (email !== undefined) return fromEnv(env, email);
+  if (email !== undefined) {
+    if (pick(env, 'MPW_CONFIG') !== undefined) {
+      log.warn(
+        'Both MPW_EMAIL and MPW_CONFIG are set; using single-account env mode (MPW_EMAIL) and ignoring MPW_CONFIG.',
+      );
+    }
+    return fromEnv(env, email);
+  }
   return fromFile(configPath(env));
 }

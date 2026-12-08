@@ -48,7 +48,7 @@ const inputSchema = {
   text: z.string().min(1).max(200).optional().describe('Free-text search in the message.'),
   since: dateArg('Only messages on or after this ISO date (e.g. 2026-12-01).'),
   before: dateArg('Only messages before this ISO date.'),
-  unseen: z.boolean().optional().describe('true = only unread messages.'),
+  unseen: z.boolean().optional().describe('true = only unread messages; false = only read messages.'),
   flagged: z.boolean().optional().describe('true = only starred/flagged messages.'),
   hasAttachment: z.boolean().optional().describe('true = only messages with attachments; false = without.'),
   limit: z
@@ -57,13 +57,15 @@ const inputSchema = {
     .min(1)
     .max(1000)
     .optional()
-    .describe(`Max results per page (default ${DEFAULT_LIMIT}; capped by the configured searchMax).`),
+    .describe(
+      `Max results per page (default ${DEFAULT_LIMIT}; capped by the configured searchMax, or 15 when snippets=true).`,
+    ),
   cursor: z.string().min(1).max(1000).optional().describe('`nextCursor` of the previous page.'),
   snippets: z
     .boolean()
     .optional()
     .describe(
-      'true = add a ~160 character plain-text preview per message (slower; still never marks as read). ' +
+      'true = add a ~160 character plain-text preview per message (slower; capped at 15 messages per page; still never marks as read). ' +
         'Previews are returned in a second, fenced text item as lines `<n>: <preview>` where n is the 0-based ' +
         'position in `items`; messages with injection-like text get no preview.',
     ),
@@ -132,10 +134,11 @@ export const searchMessagesTool: ToolDefinition = {
     if (args.text !== undefined) criteria.text = args.text;
     if (args.since !== undefined) criteria.since = new Date(args.since);
     if (args.before !== undefined) criteria.before = new Date(args.before);
-    if (args.unseen) criteria.seen = false;
+    if (args.unseen !== undefined) criteria.seen = !args.unseen;
     if (args.flagged !== undefined) criteria.flagged = args.flagged;
 
-    const limit = Math.min(args.limit ?? DEFAULT_LIMIT, ctx.config.limits.searchMax);
+    const maxPage = args.snippets ? Math.min(ctx.config.limits.searchMax, 15) : ctx.config.limits.searchMax;
+    const limit = Math.min(args.limit ?? DEFAULT_LIMIT, maxPage);
     const backend = await ctx.getBackend(accountId);
     const found = await backend.search(folder, criteria);
     if (cursor && cursor.uidValidity !== found.uidValidity) throw staleIdError();

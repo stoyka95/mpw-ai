@@ -10,8 +10,8 @@ export interface ParsedArgs {
 
 const SHORT_ALIASES: Record<string, string> = { v: 'version', h: 'help' };
 
-/** Options that never take a value (so `--help doctor` keeps `doctor` as the command). */
-const BOOLEAN_OPTIONS = new Set(['version', 'help']);
+/** Options that take a following value token (unknown flags never swallow a command or positional). */
+const VALUE_OPTIONS = new Set(['lang', 'account', 'client', 'email', 'provider', 'shell']);
 
 export function parseArgs(argv: readonly string[]): ParsedArgs {
   const options: Record<string, string | true> = {};
@@ -30,7 +30,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
       }
       const name = arg.slice(2);
       const next = argv[i + 1];
-      if (!BOOLEAN_OPTIONS.has(name) && next !== undefined && !next.startsWith('-')) {
+      if (VALUE_OPTIONS.has(name) && next !== undefined && !next.startsWith('-')) {
         options[name] = next;
         i++;
       } else {

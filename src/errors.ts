@@ -108,7 +108,9 @@ export function classifyError(err: unknown): MpwError {
   if (/application-specific password|app password|app-specific password/i.test(text)) {
     return wrap('app_password_required');
   }
-  if (/imap access is disabled|imap is disabled|not enabled/i.test(text)) return wrap('imap_disabled');
+  if (/imap access is disabled|imap is disabled|imap[^|]*not enabled/i.test(text)) {
+    return wrap('imap_disabled');
+  }
   if (lower.includes('too many')) return wrap('too_many_attempts');
   if (
     has('AUTHENTICATIONFAILED') ||

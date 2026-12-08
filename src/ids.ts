@@ -10,8 +10,12 @@ export interface MessageRef {
 const ID_PREFIX = 'm1.';
 const BASE64URL = /^[A-Za-z0-9_-]*$/;
 
-function isPositiveInt(v: unknown): v is number {
+function isNonNegativeInt(v: unknown): v is number {
   return typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+}
+
+function isPositiveInt(v: unknown): v is number {
+  return typeof v === 'number' && Number.isSafeInteger(v) && v >= 1;
 }
 
 function toBase64Url(value: unknown): string {
@@ -41,7 +45,7 @@ export function decodeMessageId(id: string): MessageRef {
     if (
       typeof account !== 'string' ||
       typeof folder !== 'string' ||
-      !isPositiveInt(uidValidity) ||
+      !isNonNegativeInt(uidValidity) ||
       !isPositiveInt(uid)
     ) {
       throw invalid();
@@ -75,7 +79,9 @@ export function decodeCursor(s: string): Cursor {
     const parsed = fromBase64Url(s.slice(CURSOR_PREFIX.length));
     if (!Array.isArray(parsed) || parsed.length !== 3) throw invalid();
     const [folder, uidValidity, offset] = parsed as unknown[];
-    if (typeof folder !== 'string' || !isPositiveInt(uidValidity) || !isPositiveInt(offset)) throw invalid();
+    if (typeof folder !== 'string' || !isNonNegativeInt(uidValidity) || !isNonNegativeInt(offset)) {
+      throw invalid();
+    }
     return { folder, uidValidity, offset };
   } catch (err) {
     throw err instanceof MpwError ? err : invalid(err);

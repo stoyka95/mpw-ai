@@ -18,6 +18,7 @@
  * The narrow `ImapClientLike` interface deliberately omits messageDelete / mailboxDelete / expunge-ish
  * methods, so this class cannot call them.
  */
+import net from 'node:net';
 import { ImapFlow } from 'imapflow';
 import type {
   FetchMessageObject,
@@ -163,7 +164,7 @@ function toAddresses(list: MessageEnvelopeObject['from']): Address[] {
 
 function structureHasAttachment(node: MessageStructureObject | undefined): boolean {
   if (!node) return false;
-  const type = node.type.toLowerCase();
+  const type = (node.type ?? '').toLowerCase();
   if (node.childNodes && node.childNodes.length > 0) return node.childNodes.some(structureHasAttachment);
   if (node.disposition?.toLowerCase() === 'attachment') return true;
   const filename = node.dispositionParameters?.['filename'] ?? node.parameters?.['name'];
@@ -182,7 +183,7 @@ function envelopeText(env: MessageEnvelopeObject | undefined): {
 }
 
 function includesCi(haystack: string, needle: string): boolean {
-  return haystack.toLowerCase().includes(needle.toLowerCase());
+  return haystack.normalize('NFC').toLowerCase().includes(needle.normalize('NFC').toLowerCase());
 }
 
 function mapError(err: unknown): MpwError {
@@ -205,6 +206,7 @@ export class ImapBackend implements MailBackend {
   private connecting: Promise<ImapClientLike> | undefined;
   private inflight = 0;
   private idleTimer: NodeJS.Timeout | undefined;
+  private closed = false;
 
   constructor(opts: ImapBackendOptions) {
     this.opts = opts;
@@ -274,12 +276,13 @@ export class ImapBackend implements MailBackend {
     if (uids.length === 0) return Promise.resolve([]);
     return this.run((c) =>
       this.withLock(c, path, true, async (uidValidity) => {
+        const order = new Map(uids.map((u, i) => [u, i]));
         const out: EnvelopeSummary[] = [];
         const query = { uid: true, envelope: true, flags: true, size: true, bodyStructure: true };
         for await (const msg of c.fetch(toUidSet(uids), query, { uid: true })) {
+          if (!order.has(msg.uid)) continue;
           out.push(this.toEnvelope(msg, path, uidValidity));
         }
-        const order = new Map(uids.map((u, i) => [u, i]));
         return out.sort((a, b) => (order.get(a.uid) ?? 0) - (order.get(b.uid) ?? 0));
       }),
     );
@@ -313,7 +316,8 @@ export class ImapBackend implements MailBackend {
     if (uids.length === 0 || flags.length === 0) return Promise.resolve();
     return this.run((c) =>
       this.withLock(c, path, false, async () => {
-        await c.messageFlagsAdd(toUidSet(uids), flags, { uid: true });
+        const ok = await c.messageFlagsAdd(toUidSet(uids), flags, { uid: true });
+        if (!ok) throw new MpwError('unknown', `The server refused to add flags in ${path}.`);
       }),
     );
   }
@@ -322,7 +326,8 @@ export class ImapBackend implements MailBackend {
     if (uids.length === 0 || flags.length === 0) return Promise.resolve();
     return this.run((c) =>
       this.withLock(c, path, false, async () => {
-        await c.messageFlagsRemove(toUidSet(uids), flags, { uid: true });
+        const ok = await c.messageFlagsRemove(toUidSet(uids), flags, { uid: true });
+        if (!ok) throw new MpwError('unknown', `The server refused to remove flags in ${path}.`);
       }),
     );
   }
@@ -348,6 +353,11 @@ export class ImapBackend implements MailBackend {
   }
 
   append(path: string, raw: Buffer | string, flags: string[]): Promise<{ uid?: number }> {
+    if (flags.some((f) => f.toLowerCase() === '\\deleted')) {
+      return Promise.reject(
+        new MpwError('permission_denied', 'Setting the \\Deleted flag is not allowed (no permanent delete).'),
+      );
+    }
     return this.run(async (c) => {
       const res = await c.append(path, raw, flags);
       if (!res) throw new MpwError('unknown', `The server refused to store the message in ${path}.`);
@@ -356,10 +366,15 @@ export class ImapBackend implements MailBackend {
   }
 
   async close(): Promise<void> {
-    this.clearIdleTimer();
-    const pending = this.connecting;
-    if (pending) await pending.catch(() => undefined);
-    await this.disconnect();
+    this.closed = true;
+    try {
+      this.clearIdleTimer();
+      const pending = this.connecting;
+      if (pending) await pending.catch(() => undefined);
+      await this.disconnect();
+    } finally {
+      this.closed = false;
+    }
   }
 
   // ---- connection management ------------------------------------------------------------------
@@ -397,6 +412,9 @@ export class ImapBackend implements MailBackend {
   }
 
   private ensureConnected(): Promise<ImapClientLike> {
+    if (this.closed) {
+      return Promise.reject(new MpwError('unknown', 'IMAP backend is closed.'));
+    }
     if (this.client?.usable) return Promise.resolve(this.client);
     this.connecting ??= this.connectWithRetry().finally(() => {
       this.connecting = undefined;
@@ -410,7 +428,9 @@ export class ImapBackend implements MailBackend {
     const sleep = this.opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
     let lastError: MpwError | undefined;
     for (let attempt = 0; attempt < attempts; attempt++) {
+      if (this.closed) throw new MpwError('unknown', 'IMAP backend was closed during connect.');
       if (attempt > 0) await sleep(base * 2 ** (attempt - 1));
+      if (this.closed) throw new MpwError('unknown', 'IMAP backend was closed during connect.');
       const factory = this.opts.clientFactory ?? defaultFactory;
       const password = await this.opts.getPassword();
       const client = factory(this.buildOptions(password));
@@ -423,6 +443,14 @@ export class ImapBackend implements MailBackend {
       });
       try {
         await client.connect();
+        if (this.closed) {
+          try {
+            client.close();
+          } catch {
+            // ignore
+          }
+          throw new MpwError('unknown', 'IMAP backend was closed during connect.');
+        }
         this.client = client;
         return client;
       } catch (err) {
@@ -431,6 +459,7 @@ export class ImapBackend implements MailBackend {
         } catch {
           // ignore: the connection never came up
         }
+        if (this.closed) throw classifyError(err);
         lastError = classifyError(err);
         if (NO_RETRY.has(lastError.category)) throw lastError;
         log.warn('IMAP connect failed', { attempt: attempt + 1, category: lastError.category });
@@ -441,15 +470,19 @@ export class ImapBackend implements MailBackend {
 
   private buildOptions(password: string): ImapFlowOptions {
     const { host, port, security } = this.opts.endpoint;
+    const sni = net.isIP(host) === 0 ? { servername: host } : {};
     const options: ImapFlowOptions = {
       host,
       port,
       secure: security === 'tls',
-      servername: host,
+      ...sni,
       auth: { user: this.opts.username, pass: password },
-      tls: { rejectUnauthorized: !this.opts.insecureTls, servername: host },
+      tls: { rejectUnauthorized: !this.opts.insecureTls, ...sni },
       logger: imapLogger,
       disableAutoIdle: true,
+      connectionTimeout: 20_000,
+      greetingTimeout: 20_000,
+      socketTimeout: 60_000,
     };
     // STARTTLS must be REQUIRED: never fall back to a plaintext login.
     if (security === 'starttls') options.doSTARTTLS = true;
@@ -475,14 +508,23 @@ export class ImapBackend implements MailBackend {
     const client = this.client;
     this.client = undefined;
     if (!client) return;
+    let timer: NodeJS.Timeout | undefined;
     try {
-      await client.logout();
+      await Promise.race([
+        client.logout(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('IMAP logout timeout')), 3000);
+          timer.unref();
+        }),
+      ]);
     } catch {
       try {
         client.close();
       } catch {
         // already closed
       }
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
 

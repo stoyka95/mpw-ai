@@ -133,7 +133,7 @@ function realTlsProbe(endpoint: Endpoint, insecure: boolean): Promise<TlsProbeRe
   });
 }
 
-export function defaultDoctorDeps(): DoctorDeps {
+export function defaultDoctorDeps(env: NodeJS.ProcessEnv = process.env): DoctorDeps {
   return {
     loadConfig: realLoadConfig,
     lookup: async (host) => (await dns.promises.lookup(host, { all: true })).map((a) => a.address),
@@ -145,7 +145,7 @@ export function defaultDoctorDeps(): DoctorDeps {
         accountId,
         endpoint,
         username: account.username ?? account.email,
-        getPassword: () => realGetPassword(account),
+        getPassword: () => realGetPassword(account, env),
         insecureTls: account.insecureTls,
         maxConnectAttempts: 1,
       }),
@@ -153,7 +153,7 @@ export function defaultDoctorDeps(): DoctorDeps {
       createSmtpSender({
         endpoint,
         username: account.username ?? account.email,
-        getPassword: () => realGetPassword(account),
+        getPassword: () => realGetPassword(account, env),
         insecureTls: account.insecureTls,
       }),
     getPassword: realGetPassword,
@@ -217,9 +217,9 @@ export async function runDoctor(
   opts: { accountId?: string; lang: Lang; env?: NodeJS.ProcessEnv },
   deps: Partial<DoctorDeps> = {},
 ): Promise<DoctorStep[]> {
-  const d: DoctorDeps = { ...defaultDoctorDeps(), ...deps };
   const { lang } = opts;
   const env = opts.env ?? process.env;
+  const d: DoctorDeps = { ...defaultDoctorDeps(env), ...deps };
   const steps: DoctorStep[] = [];
   const finish = (): DoctorStep[] => {
     for (const id of STEP_ORDER) {
@@ -387,8 +387,8 @@ export async function runDoctor(
     if (probe.ok) {
       steps.push({
         id: 'tls',
-        status: 'ok',
-        title: t('doctor.tls.ok', lang),
+        status: account.insecureTls ? 'warn' : 'ok',
+        title: t(account.insecureTls ? 'doctor.tls.warn_insecure' : 'doctor.tls.ok', lang),
         ...(account.insecureTls ? { hint: t('doctor.tls.insecure_warning', lang) } : {}),
       });
     } else {
@@ -447,14 +447,17 @@ export async function runDoctor(
         const upper = new Set(caps.map((c) => c.toUpperCase()));
         const missing = WANTED_CAPABILITIES.filter((c) => !upper.has(c));
         const present = WANTED_CAPABILITIES.filter((c) => upper.has(c));
+        const capHints: string[] = [];
+        if (missing.length > 0) {
+          capHints.push(t('doctor.capabilities.hint', lang, { missing: missing.join(', ') }));
+          if (missing.includes('MOVE')) capHints.push(t('doctor.capabilities.no_move', lang));
+        }
         steps.push({
           id: 'capabilities',
           status: missing.length === 0 ? 'ok' : 'warn',
           title: t(missing.length === 0 ? 'doctor.capabilities.ok' : 'doctor.capabilities.warn', lang),
           detail: `${present.map((c) => `+${c}`).join(' ')} ${missing.map((c) => `-${c}`).join(' ')}`.trim(),
-          ...(missing.length > 0
-            ? { hint: t('doctor.capabilities.hint', lang, { missing: missing.join(', ') }) }
-            : {}),
+          ...(capHints.length > 0 ? { hint: capHints.join(' ') } : {}),
         });
         try {
           const folders = await backend.listFolders();

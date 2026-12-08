@@ -21,7 +21,7 @@ export interface ToolDefinition {
   title: string;
   description: string;
   /** Zod raw shape, as expected by `McpServer.registerTool`. */
-  inputSchema: Record<string, z.ZodTypeAny>;
+  inputSchema: Record<string, z.ZodType>;
   annotations: {
     readOnlyHint: boolean;
     destructiveHint: boolean;

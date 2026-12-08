@@ -49,13 +49,15 @@ const en: Messages = {
   'error.unknown': 'An unexpected error occurred. Run `mpw-ai doctor` for diagnostics.',
   'cli.version': 'mpw-ai {version}',
   'cli.unknown_command': 'Unknown command: {command}',
+  'cli.unknown_option': 'Unknown option: {option}. Run `mpw-ai --help` for usage.',
   'cli.help':
-    'MPW AI - safe-by-default MCP server for IMAP/SMTP mailboxes\n\nUsage: mpw-ai [command] [options]\n\nCommands:\n  serve (default)                start the MCP server on stdio\n  init                           guided setup: detect the provider, print env variables and client snippets\n  doctor [--account X] [--lang cs|en]\n                                 diagnose the connection step by step\n  providers list|show <id>       list known providers or show one record\n  outbox list|show|approve|reject [<id>]\n                                 review and approve queued outgoing messages\n  config-snippet --client claude-desktop|claude-code|cursor [--email x] [--provider y]\n                                 print a ready MCP client configuration\n\nOptions:\n  --version, -v                  print the version\n  --help, -h                     show this help\n  --lang cs|en                   language of the messages\n\nExit codes: 0 ok, 1 error, 2 usage error.',
+    'MPW AI - safe-by-default MCP server for IMAP/SMTP mailboxes\n\nUsage: mpw-ai [command] [options]\n\nCommands:\n  serve (default)                start the MCP server on stdio\n  init [--email x] [--provider y]\n                                 guided setup: detect the provider, print env variables and client snippets\n  doctor [--account X] [--lang cs|en]\n                                 diagnose the connection step by step\n  providers list|show <id>       list known providers or show one record\n  outbox list|show|approve|reject [<id>]\n                                 review and approve queued outgoing messages\n  config-snippet --client claude-desktop|claude-code|cursor [--email x] [--provider y] [--shell posix|powershell|cmd]\n                                 print a ready MCP client configuration\n\nOptions:\n  --version, -v                  print the version\n  --help, -h                     show this help\n  --lang cs|en                   language of the messages\n\nExit codes: 0 ok, 1 error, 2 usage error.',
   'common.yes': 'yes',
   'common.no': 'no',
   'common.unknown': 'unknown',
   'cli.error': 'Error: {message}',
   'snippet.bad_client': 'Missing or unknown --client. Use one of: {clients}.',
+  'snippet.bad_shell': 'Unknown --shell. Use one of: {shells}.',
   'snippet.warning':
     'WARNING: values in the env section of a client configuration are stored as PLAIN TEXT on disk. Never put the mailbox password there. Use MPW_PASSWORD_COMMAND (for example `pass show mail/work`) so the password is fetched from a password manager when the server starts.',
   'providers.show_needs_id': 'Usage: mpw-ai providers show <id>',
@@ -132,6 +134,7 @@ const en: Messages = {
   'doctor.tcp.accepted': 'Ports that accepted a connection',
   'doctor.tcp.none_open': 'none',
   'doctor.tls.ok': 'TLS: handshake succeeded and the certificate is valid',
+  'doctor.tls.warn_insecure': 'TLS: handshake succeeded (certificate NOT verified — insecureTls enabled)',
   'doctor.tls.fail': 'TLS: the secure connection failed',
   'doctor.tls.insecure_warning':
     'insecureTls is enabled: certificates are NOT verified. Fix the host name instead and switch it off.',
@@ -149,6 +152,8 @@ const en: Messages = {
   'doctor.capabilities.warn': 'IMAP capabilities: some optional features are missing',
   'doctor.capabilities.hint':
     'Missing: {missing}. MPW AI still works, with fallbacks (client-side filtering, folder names instead of SPECIAL-USE).',
+  'doctor.capabilities.no_move':
+    'Without IMAP MOVE, move_messages and trash_messages are not supported (MPW AI never emulates MOVE with EXPUNGE).',
   'doctor.capabilities.skip': 'Capabilities skipped',
   'doctor.folders.ok': 'Folders: {count} found',
   'doctor.folders.fail': 'Folders could not be listed',
@@ -195,13 +200,15 @@ const cs: Messages = {
   'error.unknown': 'Došlo k neočekávané chybě. Spusťte `mpw-ai doctor` pro diagnostiku.',
   'cli.version': 'mpw-ai {version}',
   'cli.unknown_command': 'Neznámý příkaz: {command}',
+  'cli.unknown_option': 'Neznámá volba: {option}. Použijte `mpw-ai --help` pro nápovědu.',
   'cli.help':
-    'MPW AI - bezpečný MCP server pro IMAP/SMTP schránky\n\nPoužití: mpw-ai [příkaz] [volby]\n\nPříkazy:\n  serve (výchozí)                spustí MCP server na stdio\n  init                           průvodce: najde poskytovatele, vypíše proměnné prostředí a úryvky pro klienty\n  doctor [--account X] [--lang cs|en]\n                                 diagnostika připojení krok za krokem\n  providers list|show <id>       seznam známých poskytovatelů nebo jeden záznam\n  outbox list|show|approve|reject [<id>]\n                                 kontrola a schvalování zpráv ve frontě k odeslání\n  config-snippet --client claude-desktop|claude-code|cursor [--email x] [--provider y]\n                                 vypíše hotovou konfiguraci MCP klienta\n\nVolby:\n  --version, -v                  vypíše verzi\n  --help, -h                     zobrazí nápovědu\n  --lang cs|en                   jazyk hlášení\n\nNávratové kódy: 0 v pořádku, 1 chyba, 2 chybné použití.',
+    'MPW AI - bezpečný MCP server pro IMAP/SMTP schránky\n\nPoužití: mpw-ai [příkaz] [volby]\n\nPříkazy:\n  serve (výchozí)                spustí MCP server na stdio\n  init [--email x] [--provider y]\n                                 průvodce: najde poskytovatele, vypíše proměnné prostředí a úryvky pro klienty\n  doctor [--account X] [--lang cs|en]\n                                 diagnostika připojení krok za krokem\n  providers list|show <id>       seznam známých poskytovatelů nebo jeden záznam\n  outbox list|show|approve|reject [<id>]\n                                 kontrola a schvalování zpráv ve frontě k odeslání\n  config-snippet --client claude-desktop|claude-code|cursor [--email x] [--provider y] [--shell posix|powershell|cmd]\n                                 vypíše hotovou konfiguraci MCP klienta\n\nVolby:\n  --version, -v                  vypíše verzi\n  --help, -h                     zobrazí nápovědu\n  --lang cs|en                   jazyk hlášení\n\nNávratové kódy: 0 v pořádku, 1 chyba, 2 chybné použití.',
   'common.yes': 'ano',
   'common.no': 'ne',
   'common.unknown': 'neznámé',
   'cli.error': 'Chyba: {message}',
   'snippet.bad_client': 'Chybí nebo je neznámé --client. Použijte jednu z hodnot: {clients}.',
+  'snippet.bad_shell': 'Neznámé --shell. Použijte jednu z hodnot: {shells}.',
   'snippet.warning':
     'VAROVÁNÍ: hodnoty v sekci env v konfiguraci klienta jsou uložené jako ČITELNÝ TEXT na disku. Nikdy sem nedávejte heslo ke schránce. Použijte MPW_PASSWORD_COMMAND (například `pass show mail/work`), aby se heslo při startu serveru načetlo ze správce hesel.',
   'providers.show_needs_id': 'Použití: mpw-ai providers show <id>',
@@ -279,6 +286,7 @@ const cs: Messages = {
   'doctor.tcp.accepted': 'Porty, které přijaly spojení',
   'doctor.tcp.none_open': 'žádný',
   'doctor.tls.ok': 'TLS: spojení navázáno a certifikát je platný',
+  'doctor.tls.warn_insecure': 'TLS: spojení navázáno (certifikát NEOVĚŘEN — je zapnuté insecureTls)',
   'doctor.tls.fail': 'TLS: zabezpečené spojení se nezdařilo',
   'doctor.tls.insecure_warning':
     'Je zapnuté insecureTls: certifikáty se NEOVĚŘUJÍ. Raději opravte název serveru a volbu vypněte.',
@@ -296,6 +304,8 @@ const cs: Messages = {
   'doctor.capabilities.warn': 'Schopnosti IMAP: některé volitelné funkce chybí',
   'doctor.capabilities.hint':
     'Chybí: {missing}. MPW AI funguje i tak, s náhradním postupem (filtrování na straně klienta, názvy složek místo SPECIAL-USE).',
+  'doctor.capabilities.no_move':
+    'Bez IMAP MOVE nefungují move_messages ani trash_messages (MPW AI nikdy neemuluje MOVE pomocí EXPUNGE).',
   'doctor.capabilities.skip': 'Schopnosti přeskočeny',
   'doctor.folders.ok': 'Složky: nalezeno {count}',
   'doctor.folders.fail': 'Složky se nepodařilo vypsat',
