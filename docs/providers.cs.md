@@ -1,0 +1,81 @@
+# Poskytovatelé: návody a stav ověření
+
+Tento dokument vychází výhradně ze záznamů v adresáři `providers/` a z plánu projektu. Co zde není výslovně uvedeno, je **neověřeno**. Stav `verified` v záznamech: `yes` (ověřeno z oficiálního zdroje), `partial` (částečně, nebo ze zdroje třetí strany), `no` (neověřeno).
+
+Obecný postup pro všechny poskytovatele:
+
+1. Nastavte `MPW_EMAIL`, `MPW_PROVIDER` a heslo (`MPW_PASSWORD_COMMAND`, nebo `MPW_PASSWORD` nastavené jen v aktuální relaci terminálu).
+2. Spusťte `mpw-ai doctor --lang cs`.
+3. Pokud něco ověříte nebo opravíte, pošlete PR do příslušného `providers/<id>.json`.
+
+Přehled i detail záznamu: `mpw-ai providers list`, `mpw-ai providers show <id> --lang cs`.
+
+## Forpsi (`forpsi`, verified: yes)
+
+- IMAP: `imap.forpsi.com`, port 993 (TLS); alternativně 143 (STARTTLS).
+- SMTP: `smtp.forpsi.com`, port 465 (TLS); alternativně 587 (STARTTLS).
+- Uživatelské jméno je celá e-mailová adresa.
+- Zdroj: https://support.forpsi.com/kb/a3395/
+- Nastavení: `MPW_EMAIL=vy@mojedomena.cz`, `MPW_PROVIDER=forpsi` (doména zákazníka nemá v registru vzor, poskytovatele je nutné zadat).
+- Zapnutí IMAP: podle záznamu není nutné zapínat (`imapMustBeEnabled: false`).
+- Heslo pro aplikace: neověřeno.
+- Časté chyby: nezadána `MPW_PROVIDER` (autodetekce pak zkouší jiné cesty); uživatelské jméno jen jako část před zavináčem (musí být celá adresa).
+
+## Hukot (`hukot`, verified: partial)
+
+- Host: `mail.hukot.net` pro IMAP i SMTP, TLS na vyhrazeném portu (implicitní TLS).
+- **Porty 993 (IMAP) a 465 (SMTP) jsou předpoklad**, ne potvrzený údaj. Skutečně přijaté porty zjistíte příkazem `mpw-ai doctor`; výsledek prosím pošlete jako PR.
+- Zdroje: tutoriály Hukotu pro Outlook 2019 (IMAP) a The Bat (IMAP), viz `providers/hukot.json`.
+- Hostname MX záznamu u Hukotu není znám, proto **autodetekce Hukot nepozná**: nastavte `MPW_PROVIDER=hukot`.
+- Zapnutí IMAP a heslo pro aplikace: neověřeno.
+- Časté chyby: chybí `MPW_PROVIDER` (autodetekce selže); připojení na jiný port, než je předpokládaný (použijte `MPW_IMAP_PORT`, `MPW_SMTP_PORT` a dejte vědět výsledek).
+
+## Wedos (`wedos`, verified: partial)
+
+- Host je **pro každou službu jiný**: `wesX.imap.wedos.net` / `wesX.smtp.wedos.net` (X je číslo), nebo `imap.<doména>` / `smtp.<doména>` na doméně zákazníka. Nelze ho předvyplnit.
+- **Nutné nastavit `MPW_IMAP_HOST`** (a při odesílání `MPW_SMTP_HOST`); jinak se zkouší jen sondování `imap.<doména>`.
+- Porty: IMAP 993 (TLS) nebo 143 (STARTTLS); SMTP 465 (TLS) nebo 587 (STARTTLS).
+- Staré adresy typu `smtp-12345.m67.wedos.net` jsou zastaralé.
+- Zdroje: https://kb.wedos.com/en/e-mails/emails-smtp-pop3-imap/ , https://blog.wedos.com/changes-to-dns-records-for-email-services
+- Zapnutí IMAP, heslo pro aplikace: neověřeno.
+- Časté chyby: použití staré adresy serveru; chybějící `MPW_IMAP_HOST`; záměna wesX hostitele z jiné služby.
+
+## Seznam (`seznam`, verified: partial)
+
+- IMAP `imap.seznam.cz`:993 (TLS), SMTP `smtp.seznam.cz`:465 (TLS).
+- Domény pro autodetekci: `seznam.cz`, `email.cz`, `post.cz`, `spoluzaci.cz`.
+- Přístup přes IMAP je nutné nejdřív povolit v nastavení schránky (podle záznamu).
+- Při dvoufázovém ověření pravděpodobně potřebujete heslo pro aplikace: **neověřeno**; kde ho v Seznamu vytvořit, tu neuvádíme.
+- Zdroje: třetí strany (viz záznam), proto `partial`.
+- Časté chyby: IMAP nepovoleno; běžné heslo místo hesla pro aplikace při dvoufázovém ověření (neověřeno).
+
+## Centrum, Atlas, Volný (`centrum`, verified: partial)
+
+- IMAP `imap.centrum.cz`:993 (TLS); SMTP `smtp.centrum.cz`:465 (TLS), alternativně 587 (STARTTLS).
+- Pro `atlas.cz` a `volny.cz`: IMAP `imap.atlas.cz` / `imap.volny.cz` (993, TLS); u volny.cz může SMTP používat `smtp.volny.cz`.
+- Zdroj: průvodce třetí strany.
+- Zapnutí IMAP a heslo pro aplikace: neověřeno.
+
+## Active24 (`active24`, verified: no)
+
+- Uváděný host `email.active24.com` pro IMAP i SMTP; porty jsou neznámé a sondují se.
+- Jediný zdroj je PDF třetí strany, záznam je **neověřený**.
+- Ostatní údaje (zapnutí IMAP, heslo pro aplikace): neověřeno.
+
+## Gmail (`gmail`, verified: partial)
+
+- IMAP `imap.gmail.com`:993 (TLS); SMTP `smtp.gmail.com`:465 (TLS), alternativně 587 (STARTTLS).
+- Vyžaduje heslo pro aplikace nebo OAuth: **neověřeno**. OAuth MPW AI v MVP nepodporuje.
+
+## iCloud Mail (`icloud`, verified: partial)
+
+- IMAP `imap.mail.me.com`:993 (TLS); SMTP `smtp.mail.me.com`:587 (STARTTLS).
+- Zda je nutné heslo pro aplikace: **neověřeno**.
+
+## Outlook.com / Hotmail (`outlook`, verified: no)
+
+- **V MVP nepodporováno.** Předpokládá se, že vyžaduje OAuth2 (neověřeno). Doména `outlook.com`, `hotmail.com`, `live.com` se rozpozná a skončí srozumitelnou chybou.
+
+## Poskytovatel není v seznamu
+
+Autodetekce zkusí postupně: doménu e-mailu, MX záznam, Mozilla autoconfig, SRV záznamy (RFC 6186) a nakonec sondování běžných názvů hostitelů. Výsledek (`detectedBy`) uvidíte v `mpw-ai doctor`. Pokud nic nenajde, nastavte `MPW_IMAP_HOST`, `MPW_IMAP_PORT`, `MPW_SMTP_HOST`, `MPW_SMTP_PORT` ručně a pošlete záznam jako PR.

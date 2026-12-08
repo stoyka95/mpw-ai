@@ -1,0 +1,23 @@
+{
+  "accounts": {
+    "work": {
+      "email": "user@example.test",
+      "provider": "hukot",
+      "auth": { "passwordCommand": "pass show mail/work" },
+      "permissions": ["read", "draft"],
+      "folders": { "allow": ["*"], "deny": ["Spam", "Junk"] }
+    },
+    "private": {
+      "email": "private@example.test",
+      "provider": "forpsi",
+      "auth": { "passwordEnv": "MPW_PRIVATE_PASSWORD" },
+      "permissions": ["read"]
+    }
+  },
+  "limits": {
+    "searchMax": 50,
+    "bodyMaxChars": 20000,
+    "sendPerHour": 10,
+    "maxRecipients": 5
+  }
+}
