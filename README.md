@@ -29,23 +29,41 @@ MPW AI ("MCP for Webmail") works with any standard IMAP/SMTP mailbox. It puts Cz
 
 ## Installation
 
-The package is not published on npm yet. Until it is, install from source:
+Requires Node.js 20 or newer. The package is not published on npm yet, so install it directly from GitHub or build from source:
+
+**Option A — install from GitHub (puts `mpw-ai` on your `PATH`):**
 
 ```sh
-git clone https://github.com/stoyka95/mpw-ai.git   # replace OWNER with the repository owner
+npm install -g github:stoyka95/mpw-ai
+mpw-ai --help
+```
+
+**Option B — build from source:**
+
+```sh
+git clone https://github.com/stoyka95/mpw-ai.git
 cd mpw-ai
 npm ci
 npm run build
-node dist/index.js --help
+npm link          # makes `mpw-ai` available on PATH (or use `node /absolute/path/to/mpw-ai/dist/index.js`)
+mpw-ai --help
 ```
 
-In the client examples below, replace `npx -y mpw-ai` (snippets printed by `mpw-ai config-snippet` and `init` pin the version, for example `npx -y mpw-ai@0.1.0`) with `node /absolute/path/to/mpw-ai/dist/index.js` until the package is published. After publication the `npx` form works as written. Requires Node.js 20 or newer.
+After npm publication, `npx -y mpw-ai@0.1.0` will also work without installing globally.
 
 ## Quickstart (about 60 seconds)
 
-Replace the address and provider with your own. Print a ready snippet any time with `mpw-ai config-snippet --client claude-desktop|claude-code|cursor --email you@example.test --provider hukot`.
+Replace the address and provider with your own. Print a ready snippet any time with `mpw-ai config-snippet --client claude-desktop|claude-code|cursor --email you@example.test --provider hukot` (add `--shell powershell` or `--shell cmd` on Windows).
 
-The `env` block of a client config is stored as plain text. Do not put the password there; use `MPW_PASSWORD_COMMAND` so a password manager supplies it at start-up.
+The `env` block of a client config is stored as plain text. Do not put the password there; use `MPW_PASSWORD_COMMAND` so a password manager supplies it at start-up (executed without a shell):
+
+| Platform / Manager | Example `MPW_PASSWORD_COMMAND`                                                 |
+| ------------------ | ------------------------------------------------------------------------------ |
+| macOS Keychain     | `security find-generic-password -a user@example.test -s mpw-ai -w`             |
+| 1Password CLI      | `op read "op://Private/Mail/password"`                                         |
+| Bitwarden CLI      | `bw get password mail-work`                                                    |
+| Linux (`pass`)     | `pass show mail/work`                                                          |
+| Windows            | Use `auth.passwordEnv` in `config.json` or a CLI password manager (`op`, `bw`) |
 
 **Claude Desktop** (`claude_desktop_config.json`, see [docs/clients.md](docs/clients.md) for the location):
 
@@ -53,22 +71,24 @@ The `env` block of a client config is stored as plain text. Do not put the passw
 {
   "mcpServers": {
     "mpw-ai": {
-      "command": "npx",
-      "args": ["-y", "mpw-ai"],
+      "command": "mpw-ai",
+      "args": [],
       "env": {
         "MPW_EMAIL": "user@example.test",
         "MPW_PROVIDER": "hukot",
-        "MPW_PASSWORD_COMMAND": "pass show mail/work"
+        "MPW_PASSWORD_COMMAND": "security find-generic-password -a user@example.test -s mpw-ai -w"
       }
     }
   }
 }
 ```
 
+> If you did not run `npm install -g` / `npm link` (or if your desktop app has a reduced `PATH`), set `"command": "node"` and `"args": ["/absolute/path/to/mpw-ai/dist/index.js"]`.
+
 **Claude Code:**
 
 ```sh
-claude mcp add mpw-ai -e MPW_EMAIL=user@example.test -e MPW_PROVIDER=hukot -e 'MPW_PASSWORD_COMMAND=pass show mail/work' -- npx -y mpw-ai
+claude mcp add mpw-ai -e MPW_EMAIL=user@example.test -e MPW_PROVIDER=hukot -e 'MPW_PASSWORD_COMMAND=pass show mail/work' -- mpw-ai
 ```
 
 **Cursor** (`~/.cursor/mcp.json` or `.cursor/mcp.json`): use the same `mcpServers` JSON as for Claude Desktop.

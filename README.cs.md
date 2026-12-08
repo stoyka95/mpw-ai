@@ -6,7 +6,7 @@ _MPW_ = _MCP for Webmail_. Anglická verze: [README.md](README.md).
 
 ## Stav projektu
 
-Balíček `mpw-ai` zatím **není publikován na npm**. Zatím ho nainstalujete ze zdrojového kódu (viz níže). Až bude publikován, bude stačit forma s `npx -y mpw-ai`; ta je v příkladech uvedena jako budoucí, dosud nefunkční varianta.
+Balíček `mpw-ai` zatím **není publikován na npm**. Nainstalujete ho přímo z GitHubu nebo ze zdrojového kódu (viz níže). Až bude publikován na npm, bude fungovat i spuštění přes `npx -y mpw-ai@0.1.0`.
 
 ## Hranice důvěry
 
@@ -26,21 +26,39 @@ Obsah e-mailu je nedůvěryhodný vstup od cizího člověka. Model nemá k disp
 
 ## Rychlý start za 60 sekund
 
-Zatím z repozitáře (Node.js 20 a novější):
+Vyžaduje Node.js 20 a novější.
+
+**Varianta A — instalace přímo z GitHubu (přidá `mpw-ai` do `PATH`):**
 
 ```bash
-git clone <adresa-repozitáře> mpw-ai
+npm install -g github:stoyka95/mpw-ai
+mpw-ai --version
+```
+
+**Varianta B — ze zdrojového kódu:**
+
+```bash
+git clone https://github.com/stoyka95/mpw-ai.git
 cd mpw-ai
 npm ci
 npm run build
-node dist/index.js --version
+npm link          # zpřístupní příkaz `mpw-ai` v PATH (nebo použijte `node /absolutní/cesta/k/mpw-ai/dist/index.js`)
+mpw-ai --version
 ```
 
-Příkaz `mpw-ai` pak můžete nahradit zápisem `node /cesta/k/mpw-ai/dist/index.js`. Až bude balíček na npm, bude stačit `npx -y mpw-ai`. Úryvky z `mpw-ai config-snippet` a `init` verzi připínají (např. `npx -y mpw-ai@0.1.0`).
+**Heslo nikdy nepište do konfigurace klienta ani na příkazový řádek.** Hodnoty v sekci `env` klientů se ukládají jako čitelný text. Použijte `MPW_PASSWORD_COMMAND`; příkaz se spouští bez shellu a jeho výstup je heslo:
 
-**Heslo nikdy nepište do konfigurace klienta ani na příkazový řádek.** Hodnoty v sekci `env` klientů se ukládají jako čitelný text. Použijte `MPW_PASSWORD_COMMAND` (např. `pass show mail/work`); příkaz se spouští bez shellu a jeho výstup je heslo. Pokud server nemá žádný správce hesel, viz [docs/MANUAL_TEST.cs.md](docs/MANUAL_TEST.cs.md) (proměnná nastavená v relaci).
+| Platforma / správce | Příklad `MPW_PASSWORD_COMMAND`                                         |
+| ------------------- | ---------------------------------------------------------------------- |
+| macOS Keychain      | `security find-generic-password -a vy@mojedomena.cz -s mpw-ai -w`      |
+| 1Password CLI       | `op read "op://Private/Mail/password"`                                 |
+| Bitwarden CLI       | `bw get password mail-work`                                            |
+| Linux (`pass`)      | `pass show mail/work`                                                  |
+| Windows             | `auth.passwordEnv` v `config.json` nebo CLI správce hesel (`op`, `bw`) |
 
-Hotovou konfiguraci vypíše příkaz `config-snippet`:
+Pokud server nemá žádný správce hesel, viz [docs/MANUAL_TEST.cs.md](docs/MANUAL_TEST.cs.md) (proměnná nastavená jen v relaci terminálu).
+
+Hotovou konfiguraci vypíše příkaz `config-snippet` (na Windows přidejte `--shell powershell` nebo `--shell cmd`):
 
 ```bash
 mpw-ai config-snippet --client claude-desktop --email vy@mojedomena.cz --provider hukot --lang cs
@@ -48,33 +66,31 @@ mpw-ai config-snippet --client claude-desktop --email vy@mojedomena.cz --provide
 
 ### Claude Desktop
 
-Do `claude_desktop_config.json`:
+Do `claude_desktop_config.json` (umístění viz [docs/clients.md](docs/clients.md)):
 
 ```json
 {
   "mcpServers": {
     "mpw-ai": {
-      "command": "npx",
-      "args": ["-y", "mpw-ai"],
+      "command": "mpw-ai",
+      "args": [],
       "env": {
         "MPW_EMAIL": "vy@mojedomena.cz",
         "MPW_PROVIDER": "hukot",
-        "MPW_PASSWORD_COMMAND": "pass show mail/work"
+        "MPW_PASSWORD_COMMAND": "security find-generic-password -a vy@mojedomena.cz -s mpw-ai -w"
       }
     }
   }
 }
 ```
 
-Dokud balíček není na npm, dejte do `command` hodnotu `node` a do `args` absolutní cestu k `dist/index.js`.
+> Pokud jste nepoužili `npm install -g` / `npm link` (nebo má desktopová aplikace omezený `PATH`), dejte do `command` absolutní cestu k `node` a do `args` absolutní cestu k `dist/index.js`.
 
 ### Claude Code
 
 ```bash
-claude mcp add mpw-ai -e MPW_EMAIL=vy@mojedomena.cz -e MPW_PROVIDER=hukot -e 'MPW_PASSWORD_COMMAND=pass show mail/work' -- npx -y mpw-ai
+claude mcp add mpw-ai -e MPW_EMAIL=vy@mojedomena.cz -e MPW_PROVIDER=hukot -e 'MPW_PASSWORD_COMMAND=pass show mail/work' -- mpw-ai
 ```
-
-Ze zdroje: místo `npx -y mpw-ai` použijte `node /cesta/k/mpw-ai/dist/index.js`.
 
 ### Cursor
 

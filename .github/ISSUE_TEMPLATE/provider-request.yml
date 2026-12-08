@@ -20,9 +20,9 @@ body:
     id: domains
     attributes:
       label: Email domains
-      description: One domain per line, for example `example.cz`.
+      description: One domain per line, for example `example.cz` (leave empty for custom-domain webhosters).
     validations:
-      required: true
+      required: false
 
   - type: input
     id: imap-host
@@ -53,14 +53,14 @@ body:
     attributes:
       label: SMTP host
     validations:
-      required: true
+      required: false
 
   - type: input
     id: smtp-port
     attributes:
       label: SMTP port
     validations:
-      required: true
+      required: false
 
   - type: dropdown
     id: smtp-security
@@ -70,7 +70,7 @@ body:
         - tls
         - starttls
     validations:
-      required: true
+      required: false
 
   - type: input
     id: source-url

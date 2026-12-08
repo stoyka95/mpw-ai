@@ -1,6 +1,6 @@
 # Poskytovatelé: návody a stav ověření
 
-Tento dokument vychází výhradně ze záznamů v adresáři `providers/` a z plánu projektu. Co zde není výslovně uvedeno, je **neověřeno**. Stav `verified` v záznamech: `yes` (ověřeno z oficiálního zdroje), `partial` (částečně, nebo ze zdroje třetí strany), `no` (neověřeno).
+Tento dokument vychází výhradně ze záznamů v adresáři `providers/` a z plánu projektu. Co zde není výslovně uvedeno, je **neověřeno**. Stav `verified` v záznamech: `yes` (ověřeno z oficiálního zdroje a otestováno přes `mpw-ai doctor`), `partial` (částečně, nebo ze zdroje třetí strany), `no` (neověřeno).
 
 Obecný postup pro všechny poskytovatele:
 
@@ -20,10 +20,6 @@ Přehled i detail záznamu: `mpw-ai providers list`, `mpw-ai providers show <id>
 - Zapnutí IMAP: podle záznamu není nutné zapínat (`imapMustBeEnabled: false`).
 - Heslo pro aplikace: neověřeno.
 - Časté chyby: nezadána `MPW_PROVIDER` (autodetekce pak zkouší jiné cesty); uživatelské jméno jen jako část před zavináčem (musí být celá adresa).
-
-## Poznámka k `Authentication-Results`
-
-Výsledky SPF/DKIM/DMARC se berou jen z hlavičky, jejíž `authserv-id` patří registrovatelné doméně IMAP serveru nebo je uvedeno v `trustedAuthservIds` (konfigurace účtu) či `MPW_TRUSTED_AUTHSERV_IDS`. Hodnoty u poskytovatelů neověřujeme; u Gmailu je např. `"trustedAuthservIds": ["google.com"]` jen neověřený příklad (id v hlavičce bývá spíše `mx.google.com`). Jinak jsou verdikty `unknown`.
 
 ## Hukot (`hukot`, verified: partial)
 
@@ -56,13 +52,13 @@ Výsledky SPF/DKIM/DMARC se berou jen z hlavičky, jejíž `authserv-id` patří
 ## Centrum, Atlas, Volný (`centrum`, verified: partial)
 
 - IMAP `imap.centrum.cz`:993 (TLS); SMTP `smtp.centrum.cz`:465 (TLS), alternativně 587 (STARTTLS).
-- Pro `atlas.cz` a `volny.cz`: IMAP `imap.atlas.cz` / `imap.volny.cz` (993, TLS); u volny.cz může SMTP používat `smtp.volny.cz`.
+- Záznam `providers/centrum.json` automaticky mapuje i domény `atlas.cz` a `volny.cz` na `imap.centrum.cz` / `smtp.centrum.cz`. Pokud vaše schránka vyžaduje `imap.atlas.cz`, `imap.volny.cz` nebo `smtp.volny.cz`, přepište host ručně přes `MPW_IMAP_HOST` / `MPW_SMTP_HOST`.
 - Zdroj: průvodce třetí strany.
 - Zapnutí IMAP a heslo pro aplikace: neověřeno.
 
 ## Active24 (`active24`, verified: no)
 
-- Uváděný host `email.active24.com` pro IMAP i SMTP; porty jsou neznámé a sondují se.
+- Uváděný host je `email.active24.com` pro IMAP i SMTP, ale v záznamu `providers/active24.json` zatím není pevně vyplněn (`imap: null`, `smtp: null`). Nastavte proto ručně `MPW_IMAP_HOST=email.active24.com` (a při odesílání `MPW_SMTP_HOST=email.active24.com`).
 - Jediný zdroj je PDF třetí strany, záznam je **neověřený**.
 - Ostatní údaje (zapnutí IMAP, heslo pro aplikace): neověřeno.
 
@@ -79,6 +75,10 @@ Výsledky SPF/DKIM/DMARC se berou jen z hlavičky, jejíž `authserv-id` patří
 ## Outlook.com / Hotmail (`outlook`, verified: no)
 
 - **V MVP nepodporováno.** Předpokládá se, že vyžaduje OAuth2 (neověřeno). Doména `outlook.com`, `hotmail.com`, `live.com` se rozpozná a skončí srozumitelnou chybou.
+
+## Poznámka k `Authentication-Results`
+
+Výsledky SPF/DKIM/DMARC se berou jen z hlavičky, jejíž `authserv-id` patří registrovatelné doméně IMAP serveru nebo je uvedeno v `trustedAuthservIds` (konfigurace účtu) či `MPW_TRUSTED_AUTHSERV_IDS`. Hodnoty u poskytovatelů neověřujeme; u Gmailu je např. `"trustedAuthservIds": ["google.com"]` jen neověřený příklad (id v hlavičce bývá spíše `mx.google.com`). Jinak jsou verdikty `unknown`.
 
 ## Poskytovatel není v seznamu
 

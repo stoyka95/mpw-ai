@@ -31,7 +31,7 @@ body:
       description: |
         Before pasting, remove passwords, app passwords, tokens and any private email addresses or message content.
     validations:
-      required: true
+      required: false
 
   - type: textarea
     id: steps

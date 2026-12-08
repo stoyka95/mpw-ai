@@ -204,12 +204,15 @@ Výsledek: ☐ ______
 
 **7.3 Schválení člověkem**
 
+V terminálu je potřeba mít také nastavené oprávnění `send` (stejně jako v klientovi):
+
 ```bash
+export MPW_PERMISSIONS=read,draft,send
 mpw-ai outbox show <id> --lang cs
 mpw-ai outbox approve <id> --lang cs
 ```
 
-Očekáváno: `show` vypíše celou zprávu (příjemce, předmět, tělo, čas vytvoření a vypršení). `approve` musí běžet v interaktivním terminálu (stdin i stderr jsou terminál): vypíše shrnutí (Od, Komu, Kopie, Předmět, délka těla, platnost), zprávu a vyzve k napsání `yes`; odpověď se čte z `/dev/tty`. Napíšete `yes` a stisknete Enter. Potom vypíše, že zpráva byla odeslána. Zpráva dorazí do Doručené pošty (může trvat desítky sekund) a její kopie je ve složce Odeslané. `mpw-ai outbox list` ukazuje záznam jako odeslaný.
+Očekáváno: `show` vypíše celou zprávu (příjemce, předmět, tělo, čas vytvoření a vypršení). `approve` musí běžet v interaktivním terminálu (stdin i stderr jsou terminál): vypíše zprávu, poté shrnutí (`From`, `To`, `Cc`, `Subject`, délka těla, platnost) a vyzve k napsání `yes`; odpověď se čte z `/dev/tty`. Napíšete `yes` a stisknete Enter. Potom vypíše, že zpráva byla odeslána. Zpráva dorazí do Doručené pošty (může trvat desítky sekund) a její kopie je ve složce Odeslané. `mpw-ai outbox list` ukazuje záznam jako odeslaný.
 
 Zapište SMTP: který host a port fungoval: ______ (v registru předpoklad 465 TLS)
 Výsledek: ☐ ______

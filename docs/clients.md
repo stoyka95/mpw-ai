@@ -1,20 +1,27 @@
 # Client setup
 
-MPW AI runs as a local stdio MCP server. Every client below starts the same command. Until the package is published on npm, replace `"command": "npx", "args": ["-y", "mpw-ai@0.1.0"]` with `"command": "node", "args": ["/absolute/path/to/mpw-ai/dist/index.js"]` (after `npm ci && npm run build`).
+MPW AI runs as a local stdio MCP server. Every client below starts the same command. Until the package is published on npm, install it from GitHub (`npm install -g github:stoyka95/mpw-ai`) and use `"command": "mpw-ai", "args": []`, or build from source (`npm ci && npm run build`) and use `"command": "node", "args": ["/absolute/path/to/mpw-ai/dist/index.js"]`.
 
-The snippets pin the exact version (`npx -y mpw-ai@<version>`), so a later release, including a compromised one, is never started silently; upgrade by changing the version on purpose. You can generate a snippet for your address with:
+Once published on npm, the `config-snippet` templates pin the exact version (`npx -y mpw-ai@<version>`), so a later release, including a compromised one, is never started silently; upgrade by changing the version on purpose. You can generate a snippet for your address with:
 
 ```sh
 mpw-ai config-snippet --client claude-desktop --email user@example.test --provider hukot
 mpw-ai config-snippet --client claude-code --email user@example.test --provider hukot
+mpw-ai config-snippet --client claude-code --email user@example.test --provider hukot --shell powershell
 mpw-ai config-snippet --client cursor --email user@example.test
 ```
 
 ## Warning: `env` is plain text
 
-Values in the `env` block of a client configuration are stored as plain text on disk, and often end up in backups and sync folders. Do not put `MPW_PASSWORD` there. Use `MPW_PASSWORD_COMMAND` (for example `pass show mail/work`) so the password is fetched from a password manager when the server starts, or use file mode with `auth.passwordCommand` / `auth.passwordEnv` ([examples/config.json](../examples/config.json)).
+Values in the `env` block of a client configuration are stored as plain text on disk, and often end up in backups and sync folders. Do not put `MPW_PASSWORD` there. Use `MPW_PASSWORD_COMMAND` so the password is fetched from a password manager when the server starts, or use file mode with `auth.passwordCommand` / `auth.passwordEnv` ([examples/config.json](../examples/config.json)).
 
-Desktop apps often start with a reduced `PATH`; use absolute paths to `npx`/`node` and to your password manager if the server does not start.
+Examples for `MPW_PASSWORD_COMMAND` (executed without a shell):
+- macOS Keychain: `security find-generic-password -a user@example.test -s mpw-ai -w`
+- 1Password CLI: `op read "op://Private/Mail/password"`
+- Bitwarden CLI: `bw get password mail-work`
+- Linux (`pass`): `pass show mail/work`
+
+Desktop apps often start with a reduced `PATH`; use absolute paths to `mpw-ai`/`npx`/`node` and to your password manager if the server does not start.
 
 ## Claude Desktop
 
