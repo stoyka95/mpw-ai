@@ -166,10 +166,36 @@ export async function renderMessageForModel(
   const html = typeof parsed.html === 'string' && parsed.html.trim() !== '' ? parsed.html : null;
   if (html !== null) {
     sanitized = htmlToSafeText(html);
-    if (sanitized.text === '' && parsed.text) sanitized = plainToSafeText(parsed.text);
+    if (sanitized.text === '' && parsed.text) {
+      const fallback = plainToSafeText(parsed.text);
+      sanitized = {
+        ...fallback,
+        hiddenBlocksRemoved: sanitized.hiddenBlocksRemoved + fallback.hiddenBlocksRemoved,
+        invisibleCharsRemoved: sanitized.invisibleCharsRemoved + fallback.invisibleCharsRemoved,
+        commentsRemoved: sanitized.commentsRemoved + fallback.commentsRemoved,
+        imagesRemoved: sanitized.imagesRemoved + fallback.imagesRemoved,
+        ...(sanitized.inputTruncated ? { inputTruncated: true } : {}),
+        ...(sanitized.simplifiedRender ? { simplifiedRender: true } : {}),
+      };
+    }
   } else {
     sanitized = plainToSafeText(parsed.text ?? '');
   }
+
+  const attachments = parsed.attachments.slice(0, MAX_LISTED_ATTACHMENTS).map((att, index) => ({
+    attachmentId: `a${index}`,
+    filename: cleanHeaderText(att.filename, MAX_FILENAME_CHARS).text || `attachment-${index}`,
+    contentType: cleanHeaderText(att.contentType, 100).text.toLowerCase() || 'application/octet-stream',
+    size: att.size,
+  }));
+
+  const extraUntrustedText = [
+    fromText,
+    ...toText,
+    ...ccText,
+    ...replyToText,
+    ...attachments.map((a) => a.filename),
+  ].filter(Boolean);
 
   const assessment = assessMessage({
     from,
@@ -181,17 +207,11 @@ export async function renderMessageForModel(
     },
     bodyText: sanitized.text,
     subject: subject.text,
+    extraUntrustedText,
     trustedAuthservIds: opts.trustedAuthservIds ?? [],
   });
 
   const cut = truncateText(sanitized.text, opts.maxChars);
-
-  const attachments = parsed.attachments.slice(0, MAX_LISTED_ATTACHMENTS).map((att, index) => ({
-    attachmentId: `a${index}`,
-    filename: cleanHeaderText(att.filename, MAX_FILENAME_CHARS).text || `attachment-${index}`,
-    contentType: cleanHeaderText(att.contentType, 100).text.toLowerCase() || 'application/octet-stream',
-    size: att.size,
-  }));
 
   const date = parsed.date && !Number.isNaN(parsed.date.getTime()) ? parsed.date.toISOString() : undefined;
   const headers: RenderedMessage['headers'] = {

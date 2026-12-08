@@ -58,6 +58,8 @@ describe('isPublicAddress', () => {
     '[::1]',
     'not-an-ip',
     '999.1.1.1',
+    '012.0.0.1',
+    '172.032.0.1',
     '1.2.3',
     '',
   ])('%s is not public', (ip) => {

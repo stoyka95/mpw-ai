@@ -38,6 +38,13 @@ export async function approveEntry(id: string, deps: ApproveDeps): Promise<'sent
     throw new MpwError('permission_denied', `Outbox entry ${id} is not pending (status: ${entry.status}).`);
   }
   if (outbox.isExpired(entry)) {
+    audit.write({
+      tool: 'outbox_approve',
+      account: entry.account,
+      result: 'denied',
+      errorCategory: 'expired',
+      outboxId: id,
+    });
     throw new MpwError(
       'limit_exceeded',
       `Outbox entry ${id} has expired. Ask the assistant to create a new one.`,
@@ -57,6 +64,13 @@ export async function approveEntry(id: string, deps: ApproveDeps): Promise<'sent
     );
   }
   if (outbox.sentInLastHour(entry.account, id) >= limits.sendPerHour) {
+    audit.write({
+      tool: 'outbox_approve',
+      account: entry.account,
+      result: 'denied',
+      errorCategory: 'limit_exceeded',
+      outboxId: id,
+    });
     throw new MpwError(
       'limit_exceeded',
       `Send limit reached: ${limits.sendPerHour} messages per hour for account "${entry.account}".`,
@@ -82,7 +96,16 @@ export async function approveEntry(id: string, deps: ApproveDeps): Promise<'sent
   checkRecipients(entry.to, entry.cc, limits, deps.account.allowedRecipientDomains);
 
   // Human confirmation first (nothing is locked while the person reads), then the atomic claim.
-  if (!(await deps.confirm(entry))) return 'declined';
+  if (!(await deps.confirm(entry))) {
+    audit.write({
+      tool: 'outbox_approve',
+      account: entry.account,
+      result: 'denied',
+      errorCategory: 'declined',
+      outboxId: id,
+    });
+    return 'declined';
+  }
 
   const release = outbox.lock(id);
   if (!release) {
@@ -94,16 +117,46 @@ export async function approveEntry(id: string, deps: ApproveDeps): Promise<'sent
       },
     );
   }
+  let keepLock = false;
   try {
-    // Re-read under the lock: another process may have sent it while the person was reading.
+    // Re-read under the lock: another process may have sent it or time may have passed while the person was reading.
     const fresh = outbox.get(id);
     if (fresh.status !== 'pending') {
       throw new MpwError('permission_denied', `Outbox entry ${id} is not pending (status: ${fresh.status}).`);
+    }
+    if (outbox.isExpired(fresh)) {
+      audit.write({
+        tool: 'outbox_approve',
+        account: fresh.account,
+        result: 'denied',
+        errorCategory: 'expired',
+        outboxId: id,
+      });
+      throw new MpwError(
+        'limit_exceeded',
+        `Outbox entry ${id} has expired. Ask the assistant to create a new one.`,
+      );
     }
     if (!outbox.verify(fresh) || fresh.sha256 !== entry.sha256) {
       throw new MpwError(
         'permission_denied',
         `Outbox entry ${id} was modified while waiting for approval. Refusing to send.`,
+      );
+    }
+    if (outbox.sentInLastHour(fresh.account, id) >= limits.sendPerHour) {
+      audit.write({
+        tool: 'outbox_approve',
+        account: fresh.account,
+        result: 'denied',
+        errorCategory: 'limit_exceeded',
+        outboxId: id,
+      });
+      throw new MpwError(
+        'limit_exceeded',
+        `Send limit reached: ${limits.sendPerHour} messages per hour for account "${fresh.account}".`,
+        {
+          hint: 'Wait, or raise limits.sendPerHour in the config.',
+        },
       );
     }
     let sent: { messageId: string; raw: Buffer };
@@ -119,7 +172,13 @@ export async function approveEntry(id: string, deps: ApproveDeps): Promise<'sent
       });
       throw err;
     }
-    outbox.markSent(id, sent.messageId);
+    try {
+      outbox.markSent(id, sent.messageId);
+    } catch (err) {
+      // The message already left via SMTP; keep the lock so a retry cannot send it a second time.
+      keepLock = true;
+      throw err;
+    }
     try {
       await deps.saveSentCopy(fresh, sent.raw);
     } catch (err) {
@@ -131,6 +190,6 @@ export async function approveEntry(id: string, deps: ApproveDeps): Promise<'sent
     audit.write({ tool: 'outbox_approve', account: entry.account, result: 'ok', outboxId: id });
     return 'sent';
   } finally {
-    release();
+    if (!keepLock) release();
   }
 }

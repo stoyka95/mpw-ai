@@ -50,20 +50,48 @@ const MAX_AUTHSERV_ID_CHARS = 100;
 const MAX_AUTH_HEADER_CHARS = 8000;
 const MAX_AUTH_HEADERS = 20;
 
-// Second-level suffixes where the registrable domain has three labels (naive; no public-suffix list).
+// Common multi-label public suffixes where the registrable domain has three labels.
 const SECOND_LEVEL_SUFFIXES = new Set(
   (
-    'co.uk org.uk ac.uk gov.uk me.uk ltd.uk plc.uk net.uk com.au net.au org.au edu.au gov.au co.nz org.nz net.nz ' +
-    'co.jp ne.jp or.jp ac.jp com.br net.br org.br com.cn net.cn org.cn com.mx org.mx co.za org.za co.in net.in ' +
-    'org.in com.tr com.ar com.hk com.sg com.tw co.il co.kr or.kr com.ua com.pl net.pl org.pl'
+    'co.uk org.uk ac.uk gov.uk me.uk ltd.uk plc.uk net.uk ' +
+    'com.au net.au org.au edu.au gov.au ' +
+    'co.nz org.nz net.nz govt.nz ac.nz school.nz ' +
+    'co.jp ne.jp or.jp ac.jp go.jp ed.jp lg.jp gr.jp ' +
+    'com.br net.br org.br edu.br gov.br mil.br ' +
+    'com.cn net.cn org.cn edu.cn gov.cn ac.cn ' +
+    'com.mx org.mx gob.mx edu.mx ' +
+    'co.za org.za net.za gov.za ac.za ' +
+    'co.in net.in org.in gov.in ac.in ' +
+    'com.tr org.tr net.tr gov.tr edu.tr ' +
+    'com.ar org.ar net.ar gov.ar edu.ar ' +
+    'com.hk org.hk net.hk edu.hk gov.hk ' +
+    'com.sg org.sg net.sg edu.sg gov.sg ' +
+    'com.tw org.tw net.tw edu.tw gov.tw ' +
+    'co.il org.il net.il ac.il gov.il ' +
+    'co.kr or.kr ne.kr go.kr ac.kr re.kr ' +
+    'com.ua org.ua net.ua gov.ua edu.ua in.ua kiev.ua ' +
+    'com.pl net.pl org.pl edu.pl gov.pl info.pl ' +
+    'co.id or.id ac.id go.id web.id ' +
+    'com.my org.my net.my gov.my edu.my ' +
+    'com.vn org.vn net.vn gov.vn edu.vn ' +
+    'co.th or.th ac.th go.th in.th ' +
+    'com.ph org.ph net.ph gov.ph edu.ph ' +
+    'com.pk org.pk net.pk gov.pk edu.pk ' +
+    'com.ng org.ng gov.ng edu.ng ' +
+    'com.eg org.eg gov.eg edu.eg ' +
+    'com.sa org.sa gov.sa edu.sa ' +
+    'com.co org.co net.co gov.co edu.co ' +
+    'com.pe org.pe net.pe gob.pe edu.pe ' +
+    'com.ve com.ec com.uy com.py com.bo com.gt com.sv com.hn com.ni com.cr com.pa com.do com.pr ' +
+    'co.ke co.tz co.ug co.zw com.gh com.bd com.np com.lk com.kz com.by com.ru ' +
+    'eu.org onmicrosoft.com github.io pages.dev vercel.app netlify.app herokuapp.com appspot.com'
   ).split(' '),
 );
 
 /**
- * Naive registrable domain of a host name: the last two labels, or three when the last two form a well-known
- * second-level suffix (`co.uk`, `com.au`, ...). Lowercased, trailing dot and port removed; IP literals and
- * single-label names are returned unchanged. NOT a public-suffix-list implementation: unknown multi-label
- * suffixes (e.g. `pvt.k12.ma.us`) are over-broad. Used to derive the default trusted authserv-id.
+ * Registrable domain of a host name: the last two labels, or three when the last two form a known
+ * second-level public suffix (`co.uk`, `com.au`, ...). Lowercased, trailing dot and port removed; IP literals
+ * and single-label names are returned unchanged. Used to derive the default trusted authserv-id and compare links.
  */
 export function registrableDomain(host: string): string {
   let h = host.trim().toLowerCase().replace(/\.+$/, '');
@@ -78,7 +106,7 @@ export function registrableDomain(host: string): string {
 function normalizeTrusted(ids: string[] | undefined): string[] {
   return (ids ?? [])
     .map((x) => x.trim().toLowerCase().replace(/\.+$/, ''))
-    .filter((x) => /^[a-z0-9.-]{1,100}$/.test(x));
+    .filter((x) => /^[a-z0-9.-]{1,100}$/.test(x) && !SECOND_LEVEL_SUFFIXES.has(x));
 }
 
 function isTrustedId(id: string, trusted: string[]): boolean {
@@ -136,22 +164,60 @@ function headerBody(value: string): string {
   return value.replace(/^\s*authentication-results\s*:/i, '').replace(/\r?\n[ \t]+/g, ' ');
 }
 
-/** Removes (possibly nested) RFC 5322 comments. */
-function stripComments(s: string): string {
-  let cur = s;
-  for (let i = 0; i < 5; i++) {
-    const next = cur.replace(/\([^()]*\)/g, ' ');
-    if (next === cur) break;
-    cur = next;
+/**
+ * Splits an RFC 8601 Authentication-Results header body on `;` outside quoted strings and (possibly nested)
+ * comments. Comments are replaced with a space; quoted strings are kept intact so `; dkim=pass` inside
+ * `reason="..."` can never inject a fake verdict.
+ */
+function splitAuthSegments(body: string): string[] {
+  const segments: string[] = [];
+  let cur = '';
+  let inQuotes = false;
+  let commentDepth = 0;
+  for (let i = 0; i < body.length; i++) {
+    const ch = body.charAt(i);
+    if (inQuotes) {
+      cur += ch;
+      if (ch === '\\' && i + 1 < body.length) {
+        cur += body.charAt(++i);
+      } else if (ch === '"') {
+        inQuotes = false;
+      }
+      continue;
+    }
+    if (commentDepth > 0) {
+      if (ch === '\\' && i + 1 < body.length) {
+        i++;
+      } else if (ch === '(') {
+        commentDepth++;
+      } else if (ch === ')') {
+        commentDepth--;
+        if (commentDepth === 0) cur += ' ';
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inQuotes = true;
+      cur += ch;
+    } else if (ch === '(') {
+      commentDepth = 1;
+    } else if (ch === ';') {
+      segments.push(cur);
+      cur = '';
+    } else {
+      cur += ch;
+    }
   }
-  return cur;
+  segments.push(cur);
+  return segments;
 }
 
 /**
  * RFC 8601. Only a header written by the receiving server may be believed: the topmost header whose
- * authserv-id equals (case-insensitive) or is a subdomain of one of `opts.trustedAuthservIds` is used; headers
- * further down, or from any other authserv-id, may have been forged by the sender. No trusted ids (the
- * default), no trusted header, a missing header or a missing method -> 'unknown' (never pretend).
+ * authserv-id equals (case-insensitive) or is a subdomain of one of `opts.trustedAuthservIds` is used (plus any
+ * immediately adjacent headers with the exact same trusted authserv-id, as added by Postfix milter stacks);
+ * headers further down, or from any other authserv-id, may have been forged by the sender. No trusted ids
+ * (the default), no trusted header, a missing header or a missing method -> 'unknown' (never pretend).
  */
 export function parseAuthResults(headerValues: string[], opts: AuthOptions = {}): AuthResults {
   const unknown: AuthResults = { spf: 'unknown', dkim: 'unknown', dmarc: 'unknown', authservId: null };
@@ -162,20 +228,27 @@ export function parseAuthResults(headerValues: string[], opts: AuthOptions = {})
   if (headers.length === 0) return unknown;
 
   const trusted = normalizeTrusted(opts.trustedAuthservIds);
-  let chosen: { segments: string[]; id: string } | null = null;
+  const chosenSegments: string[] = [];
+  let chosenId: string | null = null;
   for (const h of headers) {
-    const segments = stripComments(headerBody(h)).split(';');
+    const segments = splitAuthSegments(headerBody(h));
     const id = extractAuthservId(segments[0] ?? '');
-    if (id !== null && isTrustedId(id, trusted)) {
-      chosen = { segments, id };
+    if (chosenId === null) {
+      if (id !== null && isTrustedId(id, trusted)) {
+        chosenId = id;
+        chosenSegments.push(...segments.slice(1));
+      }
+    } else if (id === chosenId) {
+      chosenSegments.push(...segments.slice(1));
+    } else {
       break;
     }
   }
-  if (!chosen) return { ...unknown, untrusted: true };
+  if (chosenId === null) return { ...unknown, untrusted: true };
 
   const found: Record<'spf' | 'dkim' | 'dmarc', AuthVerdict[]> = { spf: [], dkim: [], dmarc: [] };
-  for (const seg of chosen.segments.slice(1)) {
-    const m = /^\s*(spf|dkim|dmarc)\s*=\s*([A-Za-z]+)/i.exec(seg);
+  for (const seg of chosenSegments) {
+    const m = /^\s*(spf|dkim|dmarc)(?:\/\d+)?\s*=\s*([A-Za-z]+)/i.exec(seg);
     if (!m?.[1] || !m[2]) continue;
     found[m[1].toLowerCase() as 'spf' | 'dkim' | 'dmarc'].push(normalizeVerdict(m[2]));
   }
@@ -183,7 +256,7 @@ export function parseAuthResults(headerValues: string[], opts: AuthOptions = {})
     spf: combine(found.spf, false),
     dkim: combine(found.dkim, true),
     dmarc: combine(found.dmarc, false),
-    authservId: chosen.id,
+    authservId: chosenId,
   };
 }
 
@@ -233,6 +306,8 @@ export function assessMessage(input: {
   sanitize: SanitizeResult;
   bodyText: string;
   subject: string;
+  /** Additional untrusted strings outside the fenced body (e.g. display names, attachment filenames). */
+  extraUntrustedText?: string[];
   /** See {@link AuthOptions.trustedAuthservIds}. Default: none, so authentication stays 'unknown'. */
   trustedAuthservIds?: string[];
 }): Assessment {
@@ -258,7 +333,8 @@ export function assessMessage(input: {
     }
   }
 
-  const injectionSignals = findInjectionSignals(`${input.subject}\n${input.bodyText}`);
+  const scanParts = [input.subject, input.bodyText, ...(input.extraUntrustedText ?? [])].filter(Boolean);
+  const injectionSignals = findInjectionSignals(scanParts.join('\n'));
   const linkMismatches = input.sanitize.links.filter((l) => l.mismatch).length;
   const authFailed = [auth.spf, auth.dkim, auth.dmarc].some(
     (v) => v === 'fail' || v === 'softfail' || v === 'permerror',

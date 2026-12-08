@@ -1,6 +1,7 @@
+import dns from 'node:dns';
 import { XMLParser } from 'fast-xml-parser';
 import { log } from '../log.js';
-import { looksLikeIpLiteral } from './netguard.js';
+import { isPublicAddress, looksLikeIpLiteral } from './netguard.js';
 import type { Endpoint, Security } from '../config/schema.js';
 
 export interface AutoconfigResult {
@@ -80,6 +81,8 @@ function pickServer(servers: unknown, type: string, email: string): Candidate | 
 
 /** Parses a Mozilla autoconfig (config-v1.1.xml). Returns null when nothing usable was found. */
 export function parseAutoconfigXml(xml: string, email: string): AutoconfigResult | null {
+  // Reject DOCTYPE declarations defensively to prevent custom XML entity expansion.
+  if (/<!doctype\b/i.test(xml)) return null;
   let doc: unknown;
   try {
     doc = parser.parse(xml);
@@ -104,7 +107,10 @@ export function parseAutoconfigXml(xml: string, email: string): AutoconfigResult
 
 async function readCapped(res: Response): Promise<string | null> {
   const declared = Number(res.headers.get('content-length'));
-  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) return null;
+  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) {
+    await res.body?.cancel().catch(() => undefined);
+    return null;
+  }
   if (!res.body) {
     const t = await res.text();
     return Buffer.byteLength(t) > MAX_BODY_BYTES ? null : t;
@@ -125,12 +131,42 @@ async function readCapped(res: Response): Promise<string | null> {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-/** GET with manual redirects; every hop must be https. Returns the body or null. */
-async function getXml(url: string, fetchFn: typeof fetch): Promise<string | null> {
+type LookupHost = (host: string) => Promise<string[]>;
+
+async function defaultLookupHost(host: string): Promise<string[]> {
+  const rows = await dns.promises.lookup(host, { all: true, verbatim: true });
+  return rows.map((r) => r.address);
+}
+
+/** Validates that an autoconfig URL (initial or redirect) is HTTPS on port 443 and resolves only to public IPs. */
+async function isSafeAutoconfigUrl(rawUrl: string, lookupHost?: LookupHost): Promise<boolean> {
+  let u: URL;
+  try {
+    u = new URL(rawUrl);
+  } catch {
+    return false;
+  }
+  if (u.protocol !== 'https:') return false;
+  if (u.port !== '' && u.port !== '443') return false;
+  const host = u.hostname.toLowerCase();
+  if (!host || looksLikeIpLiteral(host)) return false;
+  if (lookupHost) {
+    try {
+      const addresses = await lookupHost(host);
+      if (addresses.length === 0 || !addresses.every(isPublicAddress)) return false;
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** GET with manual redirects; every hop must be https on port 443 to a public host. Returns the body or null. */
+async function getXml(url: string, fetchFn: typeof fetch, lookupHost?: LookupHost): Promise<string | null> {
   const signal = AbortSignal.timeout(FETCH_TIMEOUT_MS);
   let current = url;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    if (!current.startsWith('https://')) return null;
+    if (!(await isSafeAutoconfigUrl(current, lookupHost))) return null;
     const res = await fetchFn(current, {
       redirect: 'manual',
       signal,
@@ -165,12 +201,14 @@ export async function fetchAutoconfig(
   domain: string,
   email: string,
   fetchFn: typeof fetch = fetch,
+  lookupHost?: LookupHost,
 ): Promise<{ result: AutoconfigResult; url: string } | null> {
   const d = domain.trim().toLowerCase();
   if (!DOMAIN_RE.test(d)) return null;
+  const resolveHost = lookupHost ?? (fetchFn === fetch ? defaultLookupHost : undefined);
   for (const url of autoconfigUrls(d)) {
     try {
-      const xml = await getXml(url, fetchFn);
+      const xml = await getXml(url, fetchFn, resolveHost);
       if (xml === null) continue;
       const result = parseAutoconfigXml(xml, email);
       if (result) return { result, url };

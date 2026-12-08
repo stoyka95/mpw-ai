@@ -104,8 +104,17 @@ export class Outbox {
     this.ensureDir();
     const target = this.file(entry.id);
     const tmp = `${target}.${randomBytes(4).toString('hex')}.tmp`;
-    writeFileSync(tmp, JSON.stringify(entry, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
-    renameSync(tmp, target);
+    try {
+      writeFileSync(tmp, JSON.stringify(entry, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
+      renameSync(tmp, target);
+    } catch (err) {
+      try {
+        unlinkSync(tmp);
+      } catch {
+        /* already gone or never created */
+      }
+      throw err;
+    }
     try {
       chmodSync(target, 0o600);
     } catch {

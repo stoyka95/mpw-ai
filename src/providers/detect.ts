@@ -58,6 +58,8 @@ export interface ReadResult {
   match: RegExpExecArray;
 }
 
+const MAX_STREAM_BYTES = 64 * 1024;
+
 /** Accumulates socket text; `read(re)` resolves once the buffer matches and consumes up to the match end. */
 export class StreamReader {
   private buf = '';
@@ -65,15 +67,22 @@ export class StreamReader {
   private failure: Error | null = null;
 
   constructor(socket: Duplex) {
-    socket.on('data', (chunk: Buffer | string) => {
-      this.buf += chunk.toString('latin1');
-      this.check();
-    });
     const fail = (err?: Error): void => {
       this.failure ??= err ?? new Error('connection closed');
       this.waiter?.reject(this.failure);
       this.waiter = null;
     };
+    socket.on('data', (chunk: Buffer | string) => {
+      this.buf += chunk.toString('latin1');
+      if (this.buf.length > MAX_STREAM_BYTES) {
+        this.buf = '';
+        const err = new Error('probe response too large');
+        fail(err);
+        socket.destroy(err);
+        return;
+      }
+      this.check();
+    });
     socket.on('error', fail);
     socket.on('close', () => fail());
     socket.on('end', () => fail());
@@ -330,7 +339,7 @@ async function isPublicHost(ctx: Ctx, host: string): Promise<boolean> {
   if (cached !== undefined) return cached;
   let ok: boolean;
   if (looksLikeIpLiteral(host)) {
-    ok = isPublicAddress(host);
+    ok = false;
   } else if (ctx.deps.lookupHost) {
     const lookup = ctx.deps.lookupHost;
     const addresses = await safe(() => lookup(host), [] as string[], `address lookup ${host}`);
@@ -346,8 +355,11 @@ async function isPublicHost(ctx: Ctx, host: string): Promise<boolean> {
   return ok;
 }
 
-/** Ports DNS-published SRV targets may use (same set as autoconfig). */
-const SRV_PORTS = new Set([993, 143, 465, 587, 25]);
+/** Ports DNS-published SRV targets may use (_imaps = implicit TLS 993, _submissions = implicit TLS 465). */
+const SRV_PORTS: Record<Kind, ReadonlySet<number>> = {
+  imap: new Set([993]),
+  smtp: new Set([465]),
+};
 
 /** Probes `host:port` for one security mode. Never throws. Never with certificate validation off. */
 async function probeOne(ctx: Ctx, host: string, port: number, security: Security): Promise<boolean> {
@@ -406,19 +418,30 @@ async function finish(ctx: Ctx, detectedBy: DetectedBy, found: Found): Promise<R
   const { account } = ctx;
   const imap = applyOverride('imap', found.imap, account.imap) ?? found.imap;
   let smtp = applyOverride('smtp', found.smtp, account.smtp);
+  let smtpProbed = false;
   if (smtp === null && wantsSmtp(account)) {
     smtp = await probeSmtp(ctx, imap.host);
+    smtpProbed = smtp !== null;
   }
   const heuristic =
-    detectedBy === 'mx' || detectedBy === 'autoconfig' || detectedBy === 'srv' || detectedBy === 'probe';
+    detectedBy === 'mx' ||
+    detectedBy === 'autoconfig' ||
+    detectedBy === 'srv' ||
+    detectedBy === 'probe' ||
+    smtpProbed;
   const result: ResolvedEndpoints = { imap, smtp, detectedBy, heuristic };
   if (found.provider) result.provider = found.provider;
   if (found.candidates && found.candidates.length > 0) result.candidates = found.candidates;
   if (heuristic) {
     log.warn(
-      `Mail server for ${ctx.domain} was guessed from DNS/published data (${detectedBy}): ${imap.host}:${imap.port}. ` +
-        'The mailbox password is sent to that host. Pin the server with imap.host ("imap": { "host": ... } in the config file) or MPW_IMAP_HOST to be safe.',
-      { domain: ctx.domain, detectedBy, imap: `${imap.host}:${imap.port}` },
+      `Mail server for ${ctx.domain} was guessed from DNS/published data (${smtpProbed ? 'probe-smtp' : detectedBy}): ${imap.host}:${imap.port}. ` +
+        'The mailbox password is sent to that host. Pin the server with imap.host / smtp.host in the config file or MPW_IMAP_HOST / MPW_SMTP_HOST to be safe.',
+      {
+        domain: ctx.domain,
+        detectedBy,
+        imap: `${imap.host}:${imap.port}`,
+        ...(smtpProbed && smtp ? { smtp: `${smtp.host}:${smtp.port}` } : {}),
+      },
     );
   }
   log.info('endpoints resolved', {
@@ -539,11 +562,12 @@ export async function resolveEndpoints(
 
   // 5. SRV (RFC 6186).
   const imapSrv = await safe(() => deps.resolveSrv(`_imaps._tcp.${domain}`), [], 'SRV _imaps');
-  const imapTarget = await pickSrv(ctx, imapSrv);
+  const imapTarget = await pickSrv(ctx, imapSrv, 'imap');
   if (imapTarget) {
     const smtpSrv = await pickSrv(
       ctx,
       await safe(() => deps.resolveSrv(`_submissions._tcp.${domain}`), [], 'SRV _submissions'),
+      'smtp',
     );
     return finish(ctx, 'srv', {
       imap: { host: imapTarget.host, port: imapTarget.port, security: 'tls' },
@@ -569,11 +593,13 @@ export async function resolveEndpoints(
 async function pickSrv(
   ctx: Ctx,
   records: { name: string; port: number; priority: number; weight: number }[],
+  kind: Kind,
 ): Promise<{ host: string; port: number } | null> {
   const sorted = [...records].sort((a, b) => a.priority - b.priority || b.weight - a.weight);
+  const allowedPorts = SRV_PORTS[kind];
   for (const r of sorted.slice(0, 10)) {
     const host = stripDot(r.name);
-    if (host !== '' && HOST_RE.test(host) && SRV_PORTS.has(r.port) && (await isPublicHost(ctx, host))) {
+    if (host !== '' && HOST_RE.test(host) && allowedPorts.has(r.port) && (await isPublicHost(ctx, host))) {
       return { host, port: r.port };
     }
   }

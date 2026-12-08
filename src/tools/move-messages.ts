@@ -17,10 +17,8 @@ function isTrashLike(
     if (path === undefined) continue;
     const p = path.toLowerCase();
     if (d === p) return true;
-    if (role === 'trash') {
-      const delimiters = new Set(['/', '.', ...folders.map((f) => f.delimiter).filter(Boolean)]);
-      for (const delim of delimiters) if (d.startsWith(`${p}${delim.toLowerCase()}`)) return true;
-    }
+    const delimiters = new Set(['/', '.', ...folders.map((f) => f.delimiter).filter(Boolean)]);
+    for (const delim of delimiters) if (d.startsWith(`${p}${delim.toLowerCase()}`)) return true;
   }
   const delimiter = folders.find((f) => f.path.toLowerCase() === d)?.delimiter;
   const role =
@@ -40,7 +38,7 @@ export const moveMessagesTool: ToolDefinition = {
   description:
     'Move up to 50 messages to another existing folder (e.g. to archive or file them). Both the source ' +
     'folders and the destination must be allowed by the account policy. Moving to the Trash or Junk folder (or a ' +
-    'folder below Trash, or one named like Trash/Junk) requires the separate "trash" permission: use trash_messages for that. Message ids change after a move; search ' +
+    'folder below Trash or Junk, or one named like Trash/Junk) requires the separate "trash" permission: use trash_messages for that. Message ids change after a move; search ' +
     'again to get the new ones.',
   inputSchema,
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },

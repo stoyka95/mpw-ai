@@ -123,12 +123,28 @@ async function askOnControllingTerminal(prompt: string): Promise<string> {
   const win = process.platform === 'win32';
   let rfd: number | undefined;
   let wfd: number | undefined;
+  let input: ReadStream;
+  let output: WriteStream;
   try {
     rfd = openSync(win ? 'CONIN$' : '/dev/tty', 'r');
     wfd = openSync(win ? 'CONOUT$' : '/dev/tty', 'w');
+    input = new ReadStream(rfd);
+    output = new WriteStream(wfd);
   } catch (err) {
-    if (rfd !== undefined) closeSync(rfd);
-    if (wfd !== undefined) closeSync(wfd);
+    if (rfd !== undefined) {
+      try {
+        closeSync(rfd);
+      } catch {
+        /* ignore */
+      }
+    }
+    if (wfd !== undefined) {
+      try {
+        closeSync(wfd);
+      } catch {
+        /* ignore */
+      }
+    }
     if (!win) {
       throw new MpwError(
         'permission_denied',
@@ -142,8 +158,6 @@ async function askOnControllingTerminal(prompt: string): Promise<string> {
     // Windows consoles that cannot be opened by name: stdin/stderr are TTYs (checked by the caller).
     return askOnStdio(prompt);
   }
-  const input = new ReadStream(rfd);
-  const output = new WriteStream(wfd);
   const rl = createInterface({ input, output, terminal: true });
   try {
     return await rl.question(prompt);
@@ -263,7 +277,7 @@ export async function runOutbox(
     }
     for (const e of entries) {
       const subject = visible(e.subject).slice(0, 50);
-      io.out(`${e.id}  ${e.status.padEnd(8)} ${e.account}  ${e.createdAt}  ${subject}`);
+      io.out(`${e.id}  ${e.status.padEnd(8)} ${visible(e.account)}  ${visible(e.createdAt)}  ${subject}`);
     }
     return 0;
   }
@@ -281,14 +295,25 @@ export async function runOutbox(
   const audit = deps.audit ?? new AuditLog(auditPath());
 
   if (sub === 'reject') {
-    const entry = outbox.get(id);
-    if (entry.status !== 'pending') {
-      throw new MpwError('permission_denied', `Outbox entry ${id} is not pending (status: ${entry.status}).`);
+    const release = outbox.lock(id);
+    if (!release) {
+      throw new MpwError('permission_denied', `Outbox entry ${id} is currently locked by another process.`);
     }
-    outbox.markRejected(id);
-    audit.write({ tool: 'outbox_reject', account: entry.account, result: 'ok', outboxId: id });
-    io.out(t('outbox.rejected', lang, { id }));
-    return 0;
+    try {
+      const entry = outbox.get(id);
+      if (entry.status !== 'pending') {
+        throw new MpwError(
+          'permission_denied',
+          `Outbox entry ${id} is not pending (status: ${entry.status}).`,
+        );
+      }
+      outbox.markRejected(id);
+      audit.write({ tool: 'outbox_reject', account: entry.account, result: 'ok', outboxId: id });
+      io.out(t('outbox.rejected', lang, { id }));
+      return 0;
+    } finally {
+      release();
+    }
   }
 
   // approve: only a person at a terminal may do this (checked before anything else is touched)

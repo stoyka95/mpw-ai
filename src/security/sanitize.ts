@@ -1,4 +1,5 @@
 import sanitizeHtml from 'sanitize-html';
+import { registrableDomain } from './assess.js';
 
 /**
  * Turns untrusted email content into plain text that is safer to show to a model:
@@ -64,7 +65,7 @@ export const MAX_STYLE_CHARS = 50_000;
 export const MAX_TAGS = 20_000;
 export const MAX_NESTING = 500;
 
-const ZERO_LENGTH = /^[+-]?0*\.?0+(?:px|pt|em|rem|ex|ch|%|cm|mm|in|pc|vw|vh)?$/;
+const ZERO_LENGTH = /^[+-]?(?:0+(?:\.0+)?|\.0+)(?:px|pt|em|rem|ex|ch|%|cm|mm|in|pc|vw|vh)?$/;
 const OFFSCREEN = /^-\s*(\d{4,})(?:\.\d+)?(?:px|pt|em|rem|%)?$/;
 
 const NAMED_COLORS: Record<string, string> = {
@@ -93,32 +94,66 @@ function hex2(n: number): string {
     .padStart(2, '0');
 }
 
+function hslToHex(hDeg: number, sPct: number, lPct: number): string {
+  const h = (((hDeg % 360) + 360) % 360) / 360;
+  const s = Math.max(0, Math.min(100, sPct)) / 100;
+  const l = Math.max(0, Math.min(100, lPct)) / 100;
+  if (s === 0) {
+    const g = hex2(l * 255);
+    return `#${g}${g}${g}`;
+  }
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+  const p = 2 * l - q;
+  const hue2rgb = (t: number): number => {
+    let x = t;
+    if (x < 0) x += 1;
+    if (x > 1) x -= 1;
+    if (x < 1 / 6) return p + (q - p) * 6 * x;
+    if (x < 1 / 2) return q;
+    if (x < 2 / 3) return p + (q - p) * (2 / 3 - x) * 6;
+    return p;
+  };
+  return `#${hex2(hue2rgb(h + 1 / 3) * 255)}${hex2(hue2rgb(h) * 255)}${hex2(hue2rgb(h - 1 / 3) * 255)}`;
+}
+
+const RGB_FUNC_RE =
+  /^rgba?\(\s*(\d+(?:\.\d+)?)\s*[, ]\s*(\d+(?:\.\d+)?)\s*[, ]\s*(\d+(?:\.\d+)?)(?:\s*[,/]\s*((?:\d+(?:\.\d+)?|\.\d+)%?))?\s*\)$/;
+const HSL_FUNC_RE =
+  /^hsla?\(\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))(?:deg)?\s*[, ]\s*((?:\d+(?:\.\d+)?|\.\d+))%\s*[, ]\s*((?:\d+(?:\.\d+)?|\.\d+))%(?:\s*[,/]\s*((?:\d+(?:\.\d+)?|\.\d+)%?))?\s*\)$/;
+
 /** Normalises a CSS colour to `#rrggbb` (or `transparent`); unknown values are returned lowercased. */
 function normColor(raw: string): string {
-  const v = raw
+  const spaced = raw
     .toLowerCase()
     .replace(/!important/g, '')
-    .replace(/\s+/g, '')
+    .replace(/\s+/g, ' ')
     .trim();
-  const named = NAMED_COLORS[v];
+  const compact = spaced.replace(/\s+/g, '');
+  const named = NAMED_COLORS[compact];
   if (named) return named;
-  let m = /^#([0-9a-f])([0-9a-f])([0-9a-f])([0-9a-f])?$/.exec(v);
+  let m = /^#([0-9a-f])([0-9a-f])([0-9a-f])([0-9a-f])?$/.exec(compact);
   if (m) {
     if (m[4] === '0') return 'transparent';
     return `#${m[1]}${m[1]}${m[2]}${m[2]}${m[3]}${m[3]}`;
   }
-  m = /^#([0-9a-f]{6})([0-9a-f]{2})?$/.exec(v);
+  m = /^#([0-9a-f]{6})([0-9a-f]{2})?$/.exec(compact);
   if (m) {
     if (m[2] === '00') return 'transparent';
     return `#${m[1]}`;
   }
-  m = /^rgba?\((\d+(?:\.\d+)?)[, ](\d+(?:\.\d+)?)[, ](\d+(?:\.\d+)?)(?:[,/](\d*\.?\d+%?))?\)$/.exec(v);
+  m = RGB_FUNC_RE.exec(spaced);
   if (m) {
     const alpha = m[4];
     if (alpha !== undefined && parseFloat(alpha) === 0) return 'transparent';
     return `#${hex2(Number(m[1]))}${hex2(Number(m[2]))}${hex2(Number(m[3]))}`;
   }
-  return v;
+  m = HSL_FUNC_RE.exec(spaced);
+  if (m) {
+    const alpha = m[4];
+    if (alpha !== undefined && parseFloat(alpha) === 0) return 'transparent';
+    return hslToHex(Number(m[1]), Number(m[2]), Number(m[3]));
+  }
+  return compact;
 }
 
 const COLOR_TOKEN = /^(?:#[0-9a-f]{3,8}|rgba?\([^)]*\)|hsla?\([^)]*\)|[a-z]+)$/i;
@@ -161,7 +196,7 @@ interface StyleDecl {
 
 function parseDeclarations(css: string): StyleDecl {
   const out: StyleDecl = {};
-  for (const part of css.split(';')) {
+  for (const part of stripCssComments(css).split(';')) {
     const i = part.indexOf(':');
     if (i < 1) continue;
     const prop = part.slice(0, i).trim().toLowerCase();
@@ -334,6 +369,19 @@ function collectRulesFrom(css: string, rules: HiddenRules): void {
  * Linear `indexOf` scan (no regular expression over attacker-sized input); at most MAX_STYLE_CHARS of CSS
  * are examined in total (after removing comments and collapsing whitespace, so padding does not eat the budget).
  */
+/** Finds `</name` followed by `>`, `/`, whitespace, or EOF so `</scriptx>` does not close `<script>`. */
+function findRawTextClose(lower: string, name: string, from: number): number {
+  const needle = `</${name}`;
+  let idx = from;
+  for (;;) {
+    const close = lower.indexOf(needle, idx);
+    if (close < 0) return -1;
+    const after = lower.charAt(close + needle.length);
+    if (after === '' || after === '>' || after === '/' || /\s/.test(after)) return close;
+    idx = close + needle.length;
+  }
+}
+
 function collectHiddenRules(html: string, lower: string): HiddenRules {
   const rules: HiddenRules = { classes: new Set(), ids: new Set(), truncated: false };
   let budget = MAX_STYLE_CHARS;
@@ -348,7 +396,7 @@ function collectHiddenRules(html: string, lower: string): HiddenRules {
     }
     const tagEnd = lower.indexOf('>', open + 6);
     if (tagEnd < 0) break;
-    const close = lower.indexOf('</style', tagEnd + 1);
+    const close = findRawTextClose(lower, 'style', tagEnd + 1);
     const contentEnd = close < 0 ? html.length : close;
     pos = close < 0 ? html.length : close + 7;
     if (budget <= 0) {
@@ -458,11 +506,6 @@ function describeHref(href: string): HrefInfo {
   }
 }
 
-/** Last two labels, naive (no public-suffix list). */
-function naiveRegistrable(host: string): string {
-  return host.split('.').filter(Boolean).slice(-2).join('.');
-}
-
 const URL_IN_TEXT = /\b(?:(?:https?|ftp):\/\/|www\.)[^\s<>"']+/i;
 const DOMAIN_IN_TEXT = /(?<![\w@.-])((?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,})(?![\w-])/i;
 
@@ -499,7 +542,7 @@ function makeLinkInfo(text: string, href: string): { info: LinkInfo; label: stri
   const h = describeHref(href);
   const textDomain = textDomainOf(text);
   const mismatch =
-    textDomain !== null && h.domain !== null && naiveRegistrable(textDomain) !== naiveRegistrable(h.domain);
+    textDomain !== null && h.domain !== null && registrableDomain(textDomain) !== registrableDomain(h.domain);
   return {
     info: {
       text: text.slice(0, 300),
@@ -691,10 +734,10 @@ const WS_RE = /[ \t\r\n\f\v\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u30
 
 function parseAttrs(raw: string): Record<string, string> {
   const out: Record<string, string> = {};
-  const re = /([a-zA-Z_:][-\w:.]*)(?:="([^"]*)")?/g;
+  const re = /([a-zA-Z_:][-\w:.]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(raw)) !== null) {
-    if (m[1]) out[m[1].toLowerCase()] = decodeBasicEntities(m[2] ?? '');
+    if (m[1]) out[m[1].toLowerCase()] = decodeBasicEntities(m[2] ?? m[3] ?? m[4] ?? '');
   }
   return out;
 }
@@ -960,7 +1003,7 @@ function renderSimple(input: string, lower: string, rules: HiddenRules): Sanitiz
         if (skip.depth <= 0) skip = null;
       } else if (!isClose && NON_TEXT_SET.has(name)) {
         // Script/style content inside a hidden element is passed over without markup parsing.
-        const close = lower.indexOf(`</${name}`, pos);
+        const close = findRawTextClose(lower, name, pos);
         pos = close < 0 ? n : close;
       }
       continue;
@@ -968,13 +1011,13 @@ function renderSimple(input: string, lower: string, rules: HiddenRules): Sanitiz
 
     if (!isClose && NON_TEXT_SET.has(name)) {
       if (name === 'script' || name === 'style') hidden++;
-      const close = lower.indexOf(`</${name}`, pos);
+      const close = findRawTextClose(lower, name, pos);
       pos = close < 0 ? n : close;
       continue;
     }
     if (isClose && NON_TEXT_SET.has(name)) continue;
 
-    const attribs = isClose ? {} : parseAttrs(tagText.length > 4000 ? tagText.slice(0, 4000) : tagText);
+    const attribs = isClose ? {} : parseAttrs(tagText.length > 65536 ? tagText.slice(0, 65536) : tagText);
     if (!isClose && !VOID_TAGS.has(name) && isHiddenElement(attribs, rules)) {
       hidden++;
       if (!tagText.endsWith('/')) skip = { name, depth: 1 };
@@ -1143,7 +1186,7 @@ function defangUrls(text: string, links: LinkInfo[]): string {
       href: urlText.slice(0, 500),
       hrefDomain: host,
       textDomain: userinfoDomain ?? host,
-      mismatch: userinfoDomain !== null && naiveRegistrable(userinfoDomain) !== naiveRegistrable(host),
+      mismatch: userinfoDomain !== null && registrableDomain(userinfoDomain) !== registrableDomain(host),
     });
     return `[link: ${host}${path}]${trailing}`;
   });

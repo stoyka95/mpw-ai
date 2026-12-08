@@ -8,6 +8,7 @@ import net from 'node:net';
  */
 
 function v4Octets(ip: string): number[] | null {
+  if (net.isIP(ip) !== 4) return null;
   const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(ip);
   if (!m) return null;
   const o = [m[1], m[2], m[3], m[4]].map((x) => Number(x));
