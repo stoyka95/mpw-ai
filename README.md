@@ -32,7 +32,7 @@ MPW AI ("MCP for Webmail") works with any standard IMAP/SMTP mailbox. It puts Cz
 The package is not published on npm yet. Until it is, install from source:
 
 ```sh
-git clone https://github.com/OWNER/mpw-ai.git   # replace OWNER with the repository owner
+git clone https://github.com/stoyka95/mpw-ai.git   # replace OWNER with the repository owner
 cd mpw-ai
 npm ci
 npm run build
