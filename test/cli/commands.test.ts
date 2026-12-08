@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import { buildSnippet, runConfigSnippet } from '../../src/cli/config-snippet.js';
 import { UsageError } from '../../src/cli/io.js';
@@ -42,9 +43,15 @@ describe('config-snippet', () => {
     expect(io.stderr.join('\n')).toContain('ČITELNÝ TEXT');
   });
 
-  it('shell-quotes hostile values', () => {
-    expect(buildSnippet('claude-code', { email: "a'b@example.test" })).toContain(
+  it('shell-quotes hostile values for posix, powershell, and cmd', () => {
+    expect(buildSnippet('claude-code', { email: "a'b@example.test", shell: 'posix' })).toContain(
       "'MPW_EMAIL=a'\\''b@example.test'",
+    );
+    expect(buildSnippet('claude-code', { email: "a'b@example.test", shell: 'powershell' })).toContain(
+      "'MPW_EMAIL=a''b@example.test'",
+    );
+    expect(buildSnippet('claude-code', { email: 'a"b@example.test', shell: 'cmd' })).toContain(
+      '"MPW_EMAIL=a""b@example.test"',
     );
   });
 
@@ -149,7 +156,7 @@ describe('init', () => {
 const dist = new URL('../../dist/index.js', import.meta.url);
 describe.skipIf(!existsSync(dist))('router (dist)', () => {
   const run = (args: string[]): { status: number | null; stdout: string } => {
-    const r = spawnSync(process.execPath, [dist.pathname, ...args], {
+    const r = spawnSync(process.execPath, [fileURLToPath(dist), ...args], {
       encoding: 'utf8',
       env: { ...process.env, MPW_LANG: 'en' },
     });

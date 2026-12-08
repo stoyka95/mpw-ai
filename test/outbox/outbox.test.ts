@@ -32,8 +32,10 @@ describe('Outbox', () => {
     expect(e.status).toBe('pending');
     expect(e.expiresAt).toBe('2026-12-09T10:00:00.000Z');
     expect(e.sha256).toBe(hashRequest(req));
-    expect(statSync(join(dir, `${e.id}.json`)).mode & 0o777).toBe(0o600);
-    expect(statSync(dir).mode & 0o777).toBe(0o700);
+    if (process.platform !== 'win32') {
+      expect(statSync(join(dir, `${e.id}.json`)).mode & 0o777).toBe(0o600);
+      expect(statSync(dir).mode & 0o777).toBe(0o700);
+    }
     expect(ob.get(e.id)).toEqual(e);
   });
 
