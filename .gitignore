@@ -11,5 +11,5 @@ coverage/
 *.log
 
 # runtime state
-outbox/
+/outbox/
 audit*.jsonl
