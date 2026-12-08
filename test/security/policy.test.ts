@@ -207,3 +207,82 @@ describe('checkRecipients', () => {
     expect(code(() => checkRecipients(['a@example.test'], [], limits, undefined))).toBeUndefined();
   });
 });
+
+describe('isFolderAllowed - deny matches at any depth (M1)', () => {
+  const denySecret = account({ folders: { allow: ['*'], deny: ['Secret'] } });
+
+  it.each([
+    'Secret',
+    'secret',
+    'Secret/child',
+    'INBOX/Secret',
+    'INBOX.Secret',
+    'INBOX/Secret/child',
+    'INBOX.Secret.child',
+    'A/Secret/b/c',
+    'A.Secret.b.c',
+    'A/b.Secret/c',
+    'INBOX//Secret',
+  ])('denies %s when "Secret" is denied', (path) => {
+    expect(isFolderAllowed(denySecret, path)).toBe(false);
+  });
+
+  it('does not deny look-alike names', () => {
+    for (const p of ['Secrets', 'NotSecret', 'INBOX/Secret2/child', 'INBOX', 'Archive/2024']) {
+      expect(isFolderAllowed(denySecret, p)).toBe(true);
+    }
+  });
+
+  it('matches multi-segment deny entries in either delimiter, anywhere in the path', () => {
+    const a = account({ folders: { allow: ['*'], deny: ['Work/Private'] } });
+    for (const p of [
+      'Work/Private',
+      'Work.Private',
+      'Work/Private/x',
+      'INBOX/Work/Private',
+      'X.Work.Private.Y',
+    ]) {
+      expect(isFolderAllowed(a, p)).toBe(false);
+    }
+    expect(isFolderAllowed(a, 'Work')).toBe(true);
+    expect(isFolderAllowed(a, 'Private')).toBe(true);
+    const dotted = account({ folders: { allow: ['*'], deny: ['INBOX.Secret'] } });
+    expect(isFolderAllowed(dotted, 'INBOX/Secret/child')).toBe(false);
+  });
+
+  it('supports * globs against any segment', () => {
+    const a = account({ folders: { allow: ['*'], deny: ['*Trash*', 'Private*'] } });
+    for (const p of ['INBOX/Private', 'INBOX/Private/sub', 'Private/sub', 'A/My Trash/x', 'Deleted.Trash']) {
+      expect(isFolderAllowed(a, p)).toBe(false);
+    }
+    expect(isFolderAllowed(a, 'INBOX/Work')).toBe(true);
+  });
+
+  it('is case-insensitive and NFC-normalised (Czech names, composed vs decomposed)', () => {
+    const nfc = 'Koš'.normalize('NFC');
+    const nfd = 'Koš'.normalize('NFD');
+    expect(nfd).not.toBe(nfc);
+    for (const deny of [nfc, nfd]) {
+      const a = account({ folders: { allow: ['*'], deny: [deny] } });
+      for (const path of [nfc, nfd, `INBOX/${nfd}`, `INBOX.${nfc}.dítě`, `A/${nfd.toUpperCase()}/b`]) {
+        expect(isFolderAllowed(a, path)).toBe(false);
+      }
+      expect(isFolderAllowed(a, 'Kos')).toBe(true);
+    }
+  });
+
+  it('keeps the documented allow semantics (full path or last segment only)', () => {
+    const a = account({ folders: { allow: ['Work'], deny: [] } });
+    expect(isFolderAllowed(a, 'Work')).toBe(true);
+    expect(isFolderAllowed(a, 'Projects/Work')).toBe(true);
+    expect(isFolderAllowed(a, 'Work/Sub')).toBe(false);
+    expect(isFolderAllowed(a, 'INBOX')).toBe(true);
+    const b = account({ folders: { allow: ['Ž*'], deny: [] } });
+    expect(isFolderAllowed(b, 'ž'.normalize('NFD') + 'ába')).toBe(true);
+  });
+
+  it('refuses absurdly deep paths instead of doing quadratic work', () => {
+    const deep = Array.from({ length: 100 }, () => 'a').join('/');
+    expect(isFolderAllowed(denySecret, deep)).toBe(false);
+  });
+});

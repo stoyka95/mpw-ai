@@ -108,9 +108,10 @@ describe('full session: request_send never sends, CLI approve sends only after "
         outbox,
         audit: new AuditLog(auditPath),
         limits: DEFAULT_LIMITS,
+        account: { email: 'user@example.test' },
         send,
         saveSentCopy,
-        readAnswer: async () => answer,
+        terminal: { isInteractive: () => true, ask: async () => answer },
       });
     expect(await run('no')).toBe(1);
     expect(send).not.toHaveBeenCalled();

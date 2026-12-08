@@ -58,6 +58,8 @@ function mocks(
     okTls?: string[];
     okStartTls?: string[];
     registry?: ProviderRecord[];
+    /** host -> addresses; enables the public-address check (unknown hosts do not resolve). */
+    lookup?: Record<string, string[]>;
   } = {},
 ): Mocks {
   const resolveMx = vi.fn(async () => opts.mx ?? []);
@@ -77,6 +79,9 @@ function mocks(
       probeTls,
       probeStartTls,
       registry: opts.registry ?? realRegistry,
+      ...(opts.lookup
+        ? { lookupHost: async (host: string): Promise<string[]> => opts.lookup?.[host] ?? [] }
+        : {}),
     },
     resolveMx,
     resolveSrv,
@@ -124,6 +129,7 @@ describe('resolveEndpoints: explicit settings', () => {
       imap: { host: 'imap.mine.test', port: 993, security: 'tls' },
       smtp: { host: 'smtp.mine.test', port: 587, security: 'starttls' },
       detectedBy: 'explicit-host',
+      heuristic: false,
     });
     expectNoNetwork(m);
   });
@@ -284,7 +290,7 @@ describe('resolveEndpoints: autoconfig, SRV', () => {
   it('uses autoconfig when the registry does not know the domain', async () => {
     const m = mocks({ autoconfig: { imap, smtp } });
     const r = await resolveEndpoints(account(), m.deps);
-    expect(r).toEqual({ imap, smtp, detectedBy: 'autoconfig' });
+    expect(r).toEqual({ imap, smtp, detectedBy: 'autoconfig', heuristic: true });
     expect(m.fetchAutoconfig).toHaveBeenCalledWith('example.test', 'user@example.test');
     expect(m.resolveSrv).not.toHaveBeenCalled();
   });
@@ -308,7 +314,7 @@ describe('resolveEndpoints: autoconfig, SRV', () => {
         '_imaps._tcp.example.test': [
           { name: '.', port: 993, priority: 0, weight: 0 },
           { name: 'imap-b.srv.test.', port: 993, priority: 10, weight: 1 },
-          { name: 'imap-a.srv.test.', port: 1993, priority: 10, weight: 50 },
+          { name: 'imap-a.srv.test.', port: 993, priority: 10, weight: 50 },
           { name: 'imap-c.srv.test.', port: 993, priority: 20, weight: 100 },
         ],
         '_submissions._tcp.example.test': [{ name: 'smtp.srv.test', port: 465, priority: 0, weight: 0 }],
@@ -316,9 +322,10 @@ describe('resolveEndpoints: autoconfig, SRV', () => {
     });
     const r = await resolveEndpoints(account(), m.deps);
     expect(r).toEqual({
-      imap: { host: 'imap-a.srv.test', port: 1993, security: 'tls' },
+      imap: { host: 'imap-a.srv.test', port: 993, security: 'tls' },
       smtp: { host: 'smtp.srv.test', port: 465, security: 'tls' },
       detectedBy: 'srv',
+      heuristic: true,
     });
     expect(m.resolveSrv).toHaveBeenCalledWith('_imaps._tcp.example.test');
     expect(m.resolveSrv).toHaveBeenCalledWith('_submissions._tcp.example.test');
@@ -380,14 +387,12 @@ describe('resolveEndpoints: probing', () => {
     ]);
   });
 
-  it('passes the insecure flag to the probes only when the account sets insecureTls', async () => {
-    const strict = mocks({ okTls: ['imap.example.test:993'] });
-    await resolveEndpoints(account(), strict.deps);
-    expect(strict.probeTls.mock.calls.every((c) => c[2] === false)).toBe(true);
-    expect(strict.probeStartTls.mock.calls.every((c) => c[2] === false)).toBe(true);
-    const loose = mocks({ okTls: ['imap.example.test:993'] });
-    await resolveEndpoints(account({ insecureTls: true }), loose.deps);
-    expect(loose.probeTls.mock.calls.every((c) => c[2] === true)).toBe(true);
+  it('never probes with certificate validation disabled, even if the account sets insecureTls (M5)', async () => {
+    const m = mocks({ okTls: ['imap.example.test:993'] });
+    await resolveEndpoints(account({ insecureTls: true }), m.deps);
+    expect(m.probeTls).toHaveBeenCalled();
+    expect(m.probeTls.mock.calls.every((c) => c[2] === false)).toBe(true);
+    expect(m.probeStartTls.mock.calls.every((c) => c[2] === false)).toBe(true);
   });
 
   it('a throwing probe counts as "not validated"', async () => {
@@ -602,5 +607,183 @@ describe('checkGreeting (implicit TLS ports)', () => {
     const bad465 = new StreamReader(fakeServer('421 busy\r\n', () => undefined));
     expect(await checkGreeting(bad465, 465)).toBe(false);
     expect(await checkGreeting(new StreamReader(fakeServer(null, () => undefined)), 2993)).toBe(true);
+  });
+});
+
+describe('resolveEndpoints: DNS-derived hosts must be public (M4)', () => {
+  const PUBLIC = ['93.184.216.34'];
+  const imap: Endpoint = { host: 'imap.cdn.test', port: 993, security: 'tls' };
+  const smtp: Endpoint = { host: 'smtp.cdn.test', port: 465, security: 'tls' };
+
+  function stderrWrites(): string[] {
+    process.env['MPW_LOG_LEVEL'] = 'warn';
+    const writes: string[] = [];
+    vi.spyOn(process.stderr, 'write').mockImplementation(((chunk: string | Uint8Array) => {
+      writes.push(String(chunk));
+      return true;
+    }) as typeof process.stderr.write);
+    return writes;
+  }
+
+  it.each([
+    ['10.1.2.3'],
+    ['172.16.0.9'],
+    ['192.168.0.1'],
+    ['127.0.0.1'],
+    ['169.254.169.254'],
+    ['100.64.0.1'],
+    ['0.0.0.0'],
+    ['::1'],
+    ['fe80::1'],
+    ['fd00::5'],
+    ['::ffff:10.0.0.1'],
+  ])('autoconfig host resolving to %s is ignored (falls through to probing)', async (addr) => {
+    const m = mocks({
+      autoconfig: { imap, smtp },
+      lookup: { 'imap.cdn.test': [addr], 'smtp.cdn.test': PUBLIC, 'imap.example.test': PUBLIC },
+      okTls: ['imap.example.test:993'],
+    });
+    const r = await resolveEndpoints(account(), m.deps);
+    expect(r.detectedBy).toBe('probe');
+    expect(r.imap.host).toBe('imap.example.test');
+  });
+
+  it('a host with one public and one private address is refused', async () => {
+    const m = mocks({
+      autoconfig: { imap },
+      lookup: { 'imap.cdn.test': [...PUBLIC, '10.0.0.7'] },
+    });
+    await failure(resolveEndpoints(account(), m.deps));
+    expect(m.probeTls).not.toHaveBeenCalled();
+  });
+
+  it('a public autoconfig result is accepted; a private SMTP host is dropped but IMAP kept', async () => {
+    const m = mocks({
+      autoconfig: { imap, smtp },
+      lookup: { 'imap.cdn.test': PUBLIC, 'smtp.cdn.test': ['192.168.1.1'] },
+    });
+    const r = await resolveEndpoints(account(), m.deps);
+    expect(r).toMatchObject({ detectedBy: 'autoconfig', imap, smtp: null, heuristic: true });
+  });
+
+  it('refuses literal IP and numeric hosts even without a lookup function', async () => {
+    for (const host of ['127.0.0.1', '10.0.0.1', '2130706433', '0x7f.1', '[::1]', '::1']) {
+      const m = mocks({ autoconfig: { imap: { host, port: 993, security: 'tls' } } });
+      const err = await failure(resolveEndpoints(account(), m.deps));
+      expect(err.category).toBe('config');
+    }
+  });
+
+  it('SRV targets resolving to private space or using unusual ports are skipped', async () => {
+    const m = mocks({
+      srv: {
+        '_imaps._tcp.example.test': [
+          { name: 'internal.srv.test', port: 993, priority: 0, weight: 0 },
+          { name: 'odd-port.srv.test', port: 6379, priority: 1, weight: 0 },
+          { name: 'imap.srv.test', port: 993, priority: 2, weight: 0 },
+        ],
+      },
+      lookup: { 'internal.srv.test': ['10.0.0.9'], 'odd-port.srv.test': PUBLIC, 'imap.srv.test': PUBLIC },
+    });
+    const r = await resolveEndpoints(account(), m.deps);
+    expect(r).toMatchObject({
+      detectedBy: 'srv',
+      heuristic: true,
+      imap: { host: 'imap.srv.test', port: 993 },
+    });
+  });
+
+  it('probing never connects to candidate hosts (imap./mail./MX) that resolve to private addresses', async () => {
+    const m = mocks({
+      mx: [
+        { exchange: 'mx.private.test.', priority: 5 },
+        { exchange: 'mx.public.test.', priority: 10 },
+      ],
+      lookup: {
+        'imap.example.test': ['127.0.0.1'],
+        'mail.example.test': ['192.168.1.10'],
+        'mx.private.test': ['10.9.9.9'],
+        'mx.public.test': PUBLIC,
+      },
+      okTls: ['imap.example.test:993', 'mail.example.test:993', 'mx.private.test:993', 'mx.public.test:993'],
+    });
+    const r = await resolveEndpoints(account(), m.deps);
+    expect(r.imap.host).toBe('mx.public.test');
+    const probed = new Set([...m.probeTls.mock.calls, ...m.probeStartTls.mock.calls].map((c) => c[0]));
+    expect(probed).toEqual(new Set(['mx.public.test']));
+  });
+
+  it('the failure message explains that private hosts were ignored and how to pin the server', async () => {
+    const m = mocks({ lookup: { 'imap.example.test': ['10.0.0.1'], 'mail.example.test': ['10.0.0.2'] } });
+    const err = await failure(resolveEndpoints(account(), m.deps));
+    expect(err.message).toContain('Ignored');
+    expect(err.message).toContain('imap.example.test');
+    expect(err.hint).toContain('MPW_IMAP_HOST');
+    expect(err.hint).toContain('private-network');
+  });
+
+  it('explicit imap.host / smtp.host are exempt, also when private', async () => {
+    const m = mocks({ lookup: { 'imap.corp.test': ['10.0.0.1'] }, okTls: ['smtp.example.test:465'] });
+    const r = await resolveEndpoints(
+      account({
+        imap: { host: 'imap.corp.test' },
+        smtp: { host: 'smtp.corp.test' },
+        permissions: ['read', 'send'],
+      }),
+      m.deps,
+    );
+    expect(r.imap.host).toBe('imap.corp.test');
+    expect(r.smtp?.host).toBe('smtp.corp.test');
+    const ip = await resolveEndpoints(account({ imap: { host: '10.1.1.1' } }), m.deps);
+    expect(ip.imap.host).toBe('10.1.1.1');
+  });
+
+  it('an explicit private imap.host may be reused as an SMTP probe candidate', async () => {
+    const m = mocks({ lookup: {}, okTls: ['imap.corp.test:465'] });
+    const r = await resolveEndpoints(
+      account({ email: 'me@corp.test', imap: { host: 'imap.corp.test' }, permissions: ['read', 'send'] }),
+      m.deps,
+    );
+    expect(r.smtp).toEqual({ host: 'imap.corp.test', port: 465, security: 'tls' });
+  });
+
+  it('registry providers are not heuristic and their hosts are not looked up', async () => {
+    const m = mocks({ lookup: {} });
+    const r = await resolveEndpoints(account({ email: 'me@seznam.cz' }), m.deps);
+    expect(r).toMatchObject({ detectedBy: 'domain', heuristic: false });
+  });
+
+  it.each([
+    ['autoconfig', { autoconfig: { imap } as { imap: Endpoint } }],
+    ['probe', { okTls: ['imap.example.test:993'] }],
+    [
+      'srv',
+      { srv: { '_imaps._tcp.example.test': [{ name: 'imap.srv.test', port: 993, priority: 0, weight: 0 }] } },
+    ],
+  ])('%s detection is heuristic and logs a warning recommending pinning', async (detectedBy, opts) => {
+    const writes = stderrWrites();
+    const r = await resolveEndpoints(account(), mocks(opts).deps);
+    expect(r.detectedBy).toBe(detectedBy);
+    expect(r.heuristic).toBe(true);
+    const line = writes.find((w) => w.includes('WARN') && w.includes('guessed'));
+    expect(line).toBeDefined();
+    expect(line).toContain('imap.host');
+    expect(line).toContain('MPW_IMAP_HOST');
+  });
+
+  it('MX-matched registry providers are flagged heuristic', async () => {
+    const m = mocks({
+      registry: [MX_PROVIDER],
+      mx: [{ exchange: 'a.mx.hosting-example.test.', priority: 1 }],
+    });
+    const r = await resolveEndpoints(account(), m.deps);
+    expect(r).toMatchObject({ detectedBy: 'mx', heuristic: true });
+  });
+
+  it('explicit settings and registry matches log no heuristic warning', async () => {
+    const writes = stderrWrites();
+    await resolveEndpoints(account({ imap: { host: 'imap.mine.test' } }), mocks().deps);
+    await resolveEndpoints(account({ email: 'me@seznam.cz' }), mocks().deps);
+    expect(writes.filter((w) => w.includes('guessed'))).toEqual([]);
   });
 });

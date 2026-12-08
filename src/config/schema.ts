@@ -26,6 +26,11 @@ export interface AccountConfig {
   folders: { allow: string[]; deny: string[] };
   insecureTls: boolean; // default false
   allowedRecipientDomains?: string[];
+  /**
+   * authserv-ids (host names) of the receiving mail system whose Authentication-Results headers are believed,
+   * in addition to the registrable domain of the IMAP host. Subdomains match.
+   */
+  trustedAuthservIds?: string[];
 }
 
 export interface Limits {
@@ -109,7 +114,7 @@ const foldersSchema = z
   })
   .prefault({});
 
-const accountObjectSchema = z.strictObject({
+const accountFieldsSchema = z.strictObject({
   email: z.email(),
   username: z.string().min(1).optional(),
   provider: z.string().min(1).optional(),
@@ -127,6 +132,34 @@ const accountObjectSchema = z.strictObject({
         .transform((d) => d.toLowerCase()),
     )
     .optional(),
+  trustedAuthservIds: z
+    .array(
+      z
+        .string()
+        .trim()
+        .min(1)
+        .max(100)
+        .regex(/^[A-Za-z0-9.-]+$/, 'must be a host name (letters, digits, dots and hyphens)')
+        .transform((d) => d.toLowerCase()),
+    )
+    .max(20)
+    .optional(),
+});
+
+export const INSECURE_TLS_MESSAGE =
+  'insecureTls: true requires imap.host (and smtp.host when permissions include "send") to be set explicitly: ' +
+  'server auto-detection must never run with certificate validation turned off.';
+
+/**
+ * `insecureTls` disables certificate validation. Combined with auto-detection (DNS/autoconfig/probing) that
+ * would hand the password to whatever host a forged DNS answer names, so every endpoint in use must be pinned.
+ */
+const accountObjectSchema = accountFieldsSchema.superRefine((acc, ctx) => {
+  if (!acc.insecureTls) return;
+  const sends = acc.permissions.includes('send');
+  if (!acc.imap?.host || (sends && !acc.smtp?.host)) {
+    ctx.addIssue({ code: 'custom', message: INSECURE_TLS_MESSAGE, path: ['insecureTls'] });
+  }
 });
 
 /** Rejects any `password` key anywhere in an account before the structural validation runs. */

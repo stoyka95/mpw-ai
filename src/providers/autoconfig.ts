@@ -1,5 +1,6 @@
 import { XMLParser } from 'fast-xml-parser';
 import { log } from '../log.js';
+import { looksLikeIpLiteral } from './netguard.js';
 import type { Endpoint, Security } from '../config/schema.js';
 
 export interface AutoconfigResult {
@@ -11,6 +12,11 @@ export interface AutoconfigResult {
 const FETCH_TIMEOUT_MS = 5000;
 const MAX_BODY_BYTES = 256 * 1024;
 const MAX_REDIRECTS = 3;
+/** Ports a published autoconfig may name (IMAP 993/143, submission 465/587/25); anything else is a port scan. */
+const ALLOWED_PORTS: Record<'imap' | 'smtp', ReadonlySet<number>> = {
+  imap: new Set([993, 143]),
+  smtp: new Set([465, 587, 25]),
+};
 const HOST_RE = /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/i;
 const DOMAIN_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/i;
 
@@ -63,7 +69,8 @@ function pickServer(servers: unknown, type: string, email: string): Candidate | 
     if (!security || !hostRaw || !portRaw || !/^\d+$/.test(portRaw)) continue;
     const host = substitute(hostRaw, email).toLowerCase();
     const port = Number(portRaw);
-    if (!HOST_RE.test(host) || port < 1 || port > 65535) continue;
+    if (!HOST_RE.test(host) || looksLikeIpLiteral(host)) continue;
+    if (!ALLOWED_PORTS[type === 'imap' ? 'imap' : 'smtp'].has(port)) continue;
     const userRaw = text(s['username']);
     const username = userRaw ? substitute(userRaw, email) : undefined;
     candidates.push({ endpoint: { host, port, security }, ...(username ? { username } : {}) });

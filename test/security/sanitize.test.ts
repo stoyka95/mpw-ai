@@ -304,3 +304,127 @@ describe('plainToSafeText', () => {
     expect(plainToSafeText(text).text).toBe(text);
   });
 });
+
+describe('htmlToSafeText - CPU DoS guards (H1)', () => {
+  const timed = <T>(f: () => T): { ms: number; value: T } => {
+    const start = Date.now();
+    const value = f();
+    return { ms: Date.now() - start, value };
+  };
+
+  it.each([
+    ['<style> with 300k of "a"', `<style>${'a'.repeat(300_000)}</style><p>x</p>`],
+    ['300k nested <div>', '<div>'.repeat(300_000)],
+    ['200k <a>', '<a>'.repeat(200_000)],
+    ['200k <a href> with text', '<a href="https://x.test/">t'.repeat(200_000)],
+    ['many unclosed tags', '<b><i><u><span><p>'.repeat(60_000)],
+    ['unterminated tags', '<a<a<a<a'.repeat(100_000)],
+    ['unterminated quotes', '<a "'.repeat(100_000)],
+    ['300k unclosed <style>', '<style>'.repeat(300_000)],
+    ['unclosed CSS comments', `<style>${'/*'.repeat(100_000)}</style>`],
+    ['unclosed CSS braces', `<style>${'a{'.repeat(100_000)}</style>`],
+    ['many small rules', `<style>${'.a{color:red}'.repeat(100_000)}</style>`],
+    ['30k <script> blocks', '<script>x</script>'.repeat(30_000)],
+    ['500 KB of "<"', '<'.repeat(500_000)],
+  ])('%s completes in under 1.5 s', (_name, html) => {
+    const { ms, value } = timed(() => htmlToSafeText(html));
+    expect(ms).toBeLessThan(1500);
+    expect(typeof value.text).toBe('string');
+  });
+
+  it('caps the input at 500 KB and says so', () => {
+    const r = htmlToSafeText(`<p>start</p>${'word '.repeat(200_000)}<p>TAIL-MARKER</p>`);
+    expect(r.inputTruncated).toBe(true);
+    expect(r.text).toContain('start');
+    expect(r.text).not.toContain('TAIL-MARKER');
+    expect(r.text.length).toBeLessThanOrEqual(500_000);
+  });
+
+  it('does not set inputTruncated for normal mail', () => {
+    expect(htmlToSafeText('<p>hello</p>').inputTruncated).toBeUndefined();
+    expect(htmlToSafeText('<p>hello</p>').simplifiedRender).toBeUndefined();
+  });
+
+  it('examines at most 50 KB of CSS and flags the truncation', () => {
+    const padding = '.p{color:red}'.repeat(5000); // 65 KB of harmless rules
+    const r = htmlToSafeText(
+      `<style>${padding}.late{display:none}</style><p class="late">LATE-RULE-TEXT</p>`,
+    );
+    expect(r.inputTruncated).toBe(true);
+    // comments and whitespace do not eat the budget
+    const padded = `<style>/* ${'x'.repeat(200_000)} */${' '.repeat(100_000)}.hide{display:none}</style><p class="hide">GONE</p><p>kept</p>`;
+    const r2 = htmlToSafeText(padded);
+    expect(r2.text).toBe('kept');
+    expect(r2.hiddenBlocksRemoved).toBe(1);
+  });
+
+  it('still honours <style> rules found by the linear scanner', () => {
+    const html =
+      '<style>@media print { .m { display:none } } /* c */ .a, p.b { display: none } #i{visibility:hidden}</style>' +
+      '<p class="a">A</p><p class="b">B</p><p id="i">I</p><p class="m">M</p><p>ok</p>';
+    const r = htmlToSafeText(html);
+    expect(r.text).toBe('M\n\nok');
+    expect(r.hiddenBlocksRemoved).toBe(3);
+  });
+
+  it('switches to the simplified renderer for more than 20,000 tags', () => {
+    const html = `${'<p>x</p>'.repeat(20_001)}`;
+    const r = htmlToSafeText(html);
+    expect(r.simplifiedRender).toBe(true);
+    expect(r.text.startsWith('x')).toBe(true);
+  });
+
+  it('switches to the simplified renderer for nesting deeper than 500', () => {
+    const r = htmlToSafeText(`${'<div>'.repeat(600)}deep${'</div>'.repeat(600)}`);
+    expect(r.simplifiedRender).toBe(true);
+    expect(r.text).toBe('deep');
+    const shallow = htmlToSafeText(`${'<div>'.repeat(400)}deep${'</div>'.repeat(400)}`);
+    expect(shallow.simplifiedRender).toBeUndefined();
+  });
+
+  describe('simplified renderer keeps the safety properties', () => {
+    const deep = '<div>'.repeat(600);
+
+    it('drops script/style content, comments and counts script/style as hidden', () => {
+      const r = htmlToSafeText(
+        `${deep}A<script>SCRIPT-TEXT</script>B<style>.x{}</style>C<!-- COMMENT-TEXT -->D<title>TITLE-TEXT</title>`,
+      );
+      expect(r.simplifiedRender).toBe(true);
+      expect(r.text).toBe('ABCD');
+      expect(r.hiddenBlocksRemoved).toBe(2);
+      expect(r.commentsRemoved).toBe(1);
+    });
+
+    it('drops hidden elements with their content (cannot be bypassed by forcing the fallback)', () => {
+      const r = htmlToSafeText(
+        `${deep}visible ` +
+          '<span style="display:none">INJECT-1<b>inner</b><span>nested</span></span> ' +
+          '<p hidden>INJECT-2</p><div aria-hidden="true">INJECT-3</div>' +
+          '<font color="#ffffff">INJECT-4</font> <span style="font-size:0">INJECT-5</span>' +
+          '<style>.h{opacity:0}</style><i class="h">INJECT-6</i> end',
+      );
+      expect(r.simplifiedRender).toBe(true);
+      expect(r.text).toBe('visible end');
+      expect(r.hiddenBlocksRemoved).toBe(7);
+    });
+
+    it('shows the real link destination, images and strips tags', () => {
+      const r = htmlToSafeText(
+        `${deep}<a href="https://evil.test/login?t=1">paypal.com</a> <img alt="logo" src="x"><br>line2<li>item`,
+      );
+      expect(r.text).toContain('[link: evil.test]');
+      expect(r.text).toContain('paypal.com');
+      expect(r.text).toContain('[image: logo]');
+      expect(r.text).not.toContain('<');
+      expect(r.text).not.toContain('t=1');
+      expect(r.links[0]).toMatchObject({ hrefDomain: 'evil.test' });
+      expect(r.imagesRemoved).toBe(1);
+    });
+
+    it('removes invisible characters and swallows unterminated tags', () => {
+      const r = htmlToSafeText(`${deep}a${ZWSP}b<div title="never closed`);
+      expect(r.text).toBe('ab');
+      expect(r.invisibleCharsRemoved).toBe(1);
+    });
+  });
+});

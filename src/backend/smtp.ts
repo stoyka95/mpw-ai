@@ -38,7 +38,7 @@ export interface SmtpSender {
 /** Builds the exact RFC 822 bytes (text/plain, UTF-8). No attachments, no HTML. */
 export async function buildRfc822(
   msg: OutgoingMessage,
-  opts?: { messageId?: string; date?: Date },
+  opts?: { messageId?: string; date?: Date; extraHeaders?: Record<string, string> },
 ): Promise<Buffer> {
   const mail: ConstructorParameters<typeof MailComposer>[0] = {
     from: msg.from,
@@ -53,6 +53,8 @@ export async function buildRfc822(
   if (msg.references && msg.references.length > 0) mail.references = msg.references;
   if (opts?.messageId) mail.messageId = opts.messageId;
   if (opts?.date) mail.date = opts.date;
+  if (opts?.extraHeaders && Object.keys(opts.extraHeaders).length > 0)
+    mail.headers = { ...opts.extraHeaders };
   return new MailComposer(mail).compile().build();
 }
 

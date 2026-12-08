@@ -133,7 +133,8 @@ describe('tools/list by permission', () => {
 
 describe('reading', () => {
   it('search_messages -> get_message returns a fenced body and an assessment', async () => {
-    const { client } = await start();
+    // mx.example.test (the trusted Authentication-Results) belongs to the registrable domain of the IMAP host.
+    const { client } = await start({ endpointHosts: { main: 'imap.example.test' } });
     const page = json(await call(client, 'search_messages', { subject: 'verify your account' })) as {
       items: { id: string; subject: string }[];
     };

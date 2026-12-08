@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { renderAttachmentForModel } from '../security/pipeline.js';
 import { toolResult } from './result.js';
-import { loadMessageSource, messageIdArg } from './shared.js';
+import { loadMessageSource, messageIdArg, signalList } from './shared.js';
 import type { ToolDefinition } from './index.js';
 
 const inputSchema = {
@@ -25,7 +25,10 @@ export const readAttachmentTool: ToolDefinition = {
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   async handler(args: z.infer<z.ZodObject<typeof inputSchema>>, ctx) {
     const { raw } = await loadMessageSource(ctx, args.id);
-    const att = await renderAttachmentForModel(raw, args.attachmentId);
+    const att = await renderAttachmentForModel(raw, args.attachmentId, {
+      maxChars: ctx.config.limits.bodyMaxChars,
+    });
+    const signals = signalList(new Set(att.signals));
     return toolResult(
       {
         id: args.id,
@@ -33,6 +36,7 @@ export const readAttachmentTool: ToolDefinition = {
         filename: att.filename,
         contentType: att.contentType,
         truncated: att.truncated,
+        ...(signals ? { signals } : {}),
       },
       [att.body],
     );

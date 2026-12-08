@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getPassword, runCommand, tokenizeCommand } from '../../src/config/secrets.js';
+import { getPassword, passwordCommandEnv, runCommand, tokenizeCommand } from '../../src/config/secrets.js';
 import type { AccountConfig, AuthConfig } from '../../src/config/schema.js';
 import { MpwError } from '../../src/errors.js';
 
@@ -103,13 +103,35 @@ describe('getPassword: passwordCommand', () => {
     expect(pw).toBe('a b|$HOME; echo pwned');
   });
 
-  it('passes the supplied env to the child', async () => {
-    const env = { ...process.env, MPW_TEST_SECRET: SECRET };
+  it('passes the whitelisted variables (e.g. GNUPGHOME, PASSWORD_STORE_DIR) to the child', async () => {
+    const env = { ...process.env, GNUPGHOME: '/tmp/gnupg-test', PASSWORD_STORE_DIR: '/tmp/store-test' };
     const pw = await getPassword(
-      account({ passwordCommand: node('process.stdout.write(process.env.MPW_TEST_SECRET)') }),
+      account({
+        passwordCommand: node(
+          'process.stdout.write(process.env.GNUPGHOME+"|"+process.env.PASSWORD_STORE_DIR)',
+        ),
+      }),
       env,
     );
-    expect(pw).toBe(SECRET);
+    expect(pw).toBe('/tmp/gnupg-test|/tmp/store-test');
+  });
+
+  it('does not pass MPW_PASSWORD or any other MPW_* / unlisted variable to the child (L9)', async () => {
+    const env = {
+      ...process.env,
+      MPW_PASSWORD: 'not-a-real-password',
+      MPW_OTHER: 'x',
+      AWS_SECRET_ACCESS_KEY: 'not-a-real-key',
+    };
+    const out = await getPassword(
+      account({
+        passwordCommand: node(
+          'process.stdout.write(JSON.stringify(Object.keys(process.env).filter((k) => /^(MPW_|AWS_)/.test(k))))',
+        ),
+      }),
+      env,
+    );
+    expect(JSON.parse(out)).toEqual([]);
   });
 
   it('the child cannot hang on stdin', async () => {
@@ -159,5 +181,30 @@ describe('getPassword: passwordCommand', () => {
   it('neither option set -> MpwError(config)', async () => {
     const err = await failure(getPassword(account({}), {}));
     expect(err.category).toBe('config');
+  });
+});
+
+describe('passwordCommandEnv', () => {
+  it('keeps only the listed variables that are set', () => {
+    const env = passwordCommandEnv({
+      PATH: '/usr/bin',
+      HOME: '/home/u',
+      LANG: 'cs_CZ.UTF-8',
+      GPG_TTY: '/dev/pts/1',
+      XDG_RUNTIME_DIR: '/run/user/1000',
+      MPW_PASSWORD: 'not-a-real-password',
+      MPW_PASSWORD_COMMAND: 'pass show x',
+      NODE_OPTIONS: '--require /evil.js',
+      LD_PRELOAD: '/evil.so',
+      DISPLAY: undefined,
+    });
+    expect(env).toEqual({
+      PATH: '/usr/bin',
+      HOME: '/home/u',
+      LANG: 'cs_CZ.UTF-8',
+      GPG_TTY: '/dev/pts/1',
+      XDG_RUNTIME_DIR: '/run/user/1000',
+    });
+    expect('DISPLAY' in env).toBe(false);
   });
 });

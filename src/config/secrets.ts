@@ -50,6 +50,39 @@ export function tokenizeCommand(input: string): string[] {
   return tokens;
 }
 
+// Variables a password manager (pass, gpg, keychain helpers, 1Password/Bitwarden CLIs) may need to run.
+// Everything else - in particular MPW_PASSWORD and any other MPW_* variable - is withheld from the child.
+const PASSWORD_COMMAND_ENV_KEYS = [
+  'PATH',
+  'HOME',
+  'USER',
+  'LOGNAME',
+  'LANG',
+  'LC_ALL',
+  'TMPDIR',
+  'SystemRoot',
+  'APPDATA',
+  'LOCALAPPDATA',
+  'USERPROFILE',
+  'GNUPGHOME',
+  'PASSWORD_STORE_DIR',
+  'GPG_TTY',
+  'DISPLAY',
+  'WAYLAND_DISPLAY',
+  'DBUS_SESSION_BUS_ADDRESS',
+  'XDG_RUNTIME_DIR',
+] as const;
+
+/** The minimal environment handed to `auth.passwordCommand` (only variables that are set). */
+export function passwordCommandEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = {};
+  for (const key of PASSWORD_COMMAND_ENV_KEYS) {
+    const v = env[key];
+    if (v !== undefined) out[key] = v;
+  }
+  return out;
+}
+
 /** Exported for tests (custom timeout). */
 export function runCommand(
   argv: string[],
@@ -125,7 +158,7 @@ export async function getPassword(
   if (passwordCommand !== undefined) {
     const argv =
       typeof passwordCommand === 'string' ? tokenizeCommand(passwordCommand) : [...passwordCommand];
-    const out = await runCommand(argv, env);
+    const out = await runCommand(argv, passwordCommandEnv(env));
     const value = out.replace(/(\r?\n)+$/, '');
     if (value === '') {
       throw new MpwError('config', 'auth.passwordCommand printed nothing (empty password).');

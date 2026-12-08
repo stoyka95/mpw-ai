@@ -13,6 +13,7 @@ export function hasPermission(account: AccountConfig, p: Permission): boolean {
 
 function globToRegExp(pattern: string): RegExp {
   const source = pattern
+    .normalize('NFC')
     .split('*')
     .map((part) => part.replace(/[.+?^${}()|[\]\\/]/g, '\\$&'))
     .join('.*');
@@ -29,24 +30,45 @@ function allowCandidates(path: string): string[] {
   return [path, lastSegment(path)];
 }
 
-/** Deny also covers descendants: every ancestor prefix (cut at '/' or '.') is a candidate too. */
-function denyCandidates(path: string): string[] {
-  const out = allowCandidates(path);
-  for (let i = 0; i < path.length; i++) {
-    if (path[i] === '/' || path[i] === '.') out.push(path.slice(0, i));
-  }
-  return out.filter((c) => c.length > 0);
+// Folder hierarchies use '/' or '.' as delimiter depending on the server; the delimiter is not known here,
+// so both always split (deny is the safe direction: it can only block more).
+const MAX_DENY_SEGMENTS = 32;
+
+/** Splits on '/' and '.', drops empty segments. */
+function segmentsOf(path: string): string[] {
+  return path.split(/[/.]/).filter((x) => x !== '');
 }
 
 /**
- * `*` globs, case-insensitive, matched against the full path and the last path segment. Deny wins over
- * allow and also applies to sub-folders of a denied folder. INBOX is allowed unless explicitly denied.
+ * Deny candidates: the full path, every ancestor prefix, every single segment and every run of consecutive
+ * segments (so `Secret`, `INBOX/Secret/child`, `INBOX.Secret.child` and `A/Secret/b/c` are all caught by a
+ * deny entry `Secret`, and a deny entry `A/B` also matches `X/A/B/Y`). Delimiters are normalised to '/'
+ * in the candidates and in the deny pattern. Null: too many segments to check (denied).
  */
-export function isFolderAllowed(account: AccountConfig, path: string): boolean {
-  if (path.length === 0 || /[\r\n\0]/.test(path)) return false;
+function denyCandidates(path: string): string[] | null {
+  const segs = segmentsOf(path);
+  if (segs.length > MAX_DENY_SEGMENTS) return null;
+  const out = new Set<string>();
+  for (let i = 0; i < segs.length; i++) {
+    for (let j = i + 1; j <= segs.length; j++) out.add(segs.slice(i, j).join('/'));
+  }
+  return [...out].filter((c) => c.length > 0);
+}
+
+/**
+ * `*` globs, case-insensitive, NFC-normalised. Allow patterns are matched against the full path and the last
+ * path segment. Deny wins over allow and matches the full path, any ancestor, any single segment or run of
+ * segments (split on both '/' and '.'), so a denied folder is denied at any depth. INBOX is allowed unless
+ * explicitly denied.
+ */
+export function isFolderAllowed(account: AccountConfig, rawPath: string): boolean {
+  if (rawPath.length === 0 || /[\r\n\0]/.test(rawPath)) return false;
+  const path = rawPath.normalize('NFC');
+  const candidates = denyCandidates(path);
+  if (candidates === null) return false;
   const denied = account.folders.deny.some((pat) => {
-    const re = globToRegExp(pat);
-    return denyCandidates(path).some((c) => re.test(c));
+    const re = globToRegExp(pat.replace(/\./g, '/'));
+    return candidates.some((c) => re.test(c));
   });
   if (denied) return false;
   if (path.toUpperCase() === 'INBOX') return true;

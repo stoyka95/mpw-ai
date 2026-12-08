@@ -188,6 +188,31 @@ function canonicalHost(
   return host && host.toLowerCase() !== endpoint.host.toLowerCase() ? host : undefined;
 }
 
+/** SMTP host guesses for an account without an SMTP endpoint: the provider record, `imap.` -> `smtp.`, same host. */
+function guessSmtpHosts(resolved: ResolvedEndpoints): string[] {
+  const fromRecord = resolved.provider?.smtp?.host;
+  const swapped = resolved.imap.host.replace(/^imap(?=[.\d-])/i, 'smtp');
+  return [...new Set([fromRecord, swapped, resolved.imap.host].filter((h): h is string => !!h))];
+}
+
+/** `IMAP imap.x: 993 open, 143 closed; SMTP smtp.x: 465 open, 587 closed` + which ports accepted. */
+function describeProbes(
+  results: { host: string; port: number; kind: 'IMAP' | 'SMTP'; open: boolean }[],
+  lang: Lang,
+): string {
+  const groups = new Map<string, string[]>();
+  for (const r of results) {
+    const key = `${r.kind} ${r.host}`;
+    const list = groups.get(key) ?? [];
+    list.push(`${r.port} ${r.open ? t('doctor.tcp.open', lang) : t('doctor.tcp.closed', lang)}`);
+    groups.set(key, list);
+  }
+  const perHost = [...groups].map(([key, ports]) => `${key}: ${ports.join(', ')}`).join('; ');
+  const accepted = results.filter((r) => r.open).map((r) => `${r.kind} ${r.port}`);
+  const summary = accepted.length > 0 ? accepted.join(', ') : t('doctor.tcp.none_open', lang);
+  return `${perHost} | ${t('doctor.tcp.accepted', lang)}: ${summary}`;
+}
+
 export async function runDoctor(
   opts: { accountId?: string; lang: Lang; env?: NodeJS.ProcessEnv },
   deps: Partial<DoctorDeps> = {},
@@ -243,6 +268,14 @@ export async function runDoctor(
   let resolved: ResolvedEndpoints;
   try {
     resolved = await resolveEndpoints(account, d.detectDeps());
+    const providerHints: string[] = [];
+    if (resolved.provider && resolved.provider.verified !== 'yes') {
+      providerHints.push(t('doctor.provider.unverified', lang, { id: resolved.provider.id }));
+    }
+    // A host found by guessing/probing (not published by the provider or the domain) should be pinned.
+    if (resolved.heuristic) {
+      providerHints.push(t('doctor.provider.heuristic', lang, { host: resolved.imap.host }));
+    }
     const smtp = resolved.smtp
       ? `${resolved.smtp.host}:${resolved.smtp.port} (${resolved.smtp.security})`
       : '-';
@@ -252,11 +285,10 @@ export async function runDoctor(
       title: t('doctor.provider.ok', lang, {
         provider: resolved.provider?.name ?? t('doctor.provider.unknown', lang),
         detectedBy: resolved.detectedBy,
+        host: resolved.imap.host,
       }),
       detail: `IMAP ${resolved.imap.host}:${resolved.imap.port} (${resolved.imap.security}), SMTP ${smtp}`,
-      ...(resolved.provider && resolved.provider.verified !== 'yes'
-        ? { hint: t('doctor.provider.unverified', lang, { id: resolved.provider.id }) }
-        : {}),
+      ...(providerHints.length > 0 ? { hint: providerHints.join(' ') } : {}),
     });
   } catch (err) {
     const e = classifyError(err);
@@ -301,15 +333,16 @@ export async function runDoctor(
   if (dnsFailures.length > 0) {
     steps.push(skipStep('tcp', lang));
   } else {
+    // Accounts without the send permission resolve no SMTP endpoint; still probe the likely SMTP host so
+    // the user sees which SMTP ports are open (useful before granting `send`).
+    const smtpHosts = smtp ? [smtp.host] : guessSmtpHosts(resolved);
     const targets: { host: string; port: number; kind: 'IMAP' | 'SMTP' }[] = [
       { host: imap.host, port: 993, kind: 'IMAP' },
       { host: imap.host, port: 143, kind: 'IMAP' },
-      ...(smtp
-        ? [
-            { host: smtp.host, port: 465, kind: 'SMTP' as const },
-            { host: smtp.host, port: 587, kind: 'SMTP' as const },
-          ]
-        : []),
+      ...smtpHosts.flatMap((host) => [
+        { host, port: 465, kind: 'SMTP' as const },
+        { host, port: 587, kind: 'SMTP' as const },
+      ]),
     ];
     const extra = (e: Endpoint | null, kind: 'IMAP' | 'SMTP'): void => {
       if (e && !targets.some((x) => x.host === e.host && x.port === e.port)) {
@@ -321,9 +354,7 @@ export async function runDoctor(
     const results = await Promise.all(
       targets.map(async (x) => ({ ...x, open: await d.tcpProbe(x.host, x.port, PROBE_TIMEOUT_MS) })),
     );
-    const detail = results
-      .map((r) => `${r.kind} ${r.host}:${r.port} ${r.open ? 'open' : 'closed'}`)
-      .join(', ');
+    const detail = describeProbes(results, lang);
     const imapPortOpen = results.find((r) => r.host === imap.host && r.port === imap.port)?.open ?? false;
     const anyImapOpen = results.some((r) => r.kind === 'IMAP' && r.open);
     if (imapPortOpen) {
@@ -429,7 +460,10 @@ export async function runDoctor(
           const folders = await backend.listFolders();
           const map = mapSpecialFolders(folders);
           const roles = ['drafts', 'sent', 'trash', 'junk', 'archive'] as const;
-          const detail = roles.map((r) => `${r}=${map[r] ?? '?'}`).join(', ');
+          const mapping = roles.map((r) => `${r}=${map[r] ?? '?'}`).join(', ');
+          const listed = folders.slice(0, 40).map((f) => f.path);
+          const more = folders.length > listed.length ? ', …' : '';
+          const detail = `${t('doctor.folders.mapping', lang)}: ${mapping} | ${t('doctor.folders.all', lang)}: ${listed.join(', ')}${more}`;
           const missingRoles = (['drafts', 'sent', 'trash'] as const).filter((r) => !map[r]);
           steps.push({
             id: 'folders',
@@ -458,6 +492,7 @@ export async function runDoctor(
 
   // 9. SMTP: connect + AUTH only, never sends
   if (!smtp || !account.permissions.includes('send')) {
+    // Skipped (read-only accounts never use SMTP), but the port probe above already showed the open ports.
     steps.push({ id: 'smtp', status: 'skip', title: t('doctor.smtp.none', lang) });
   } else {
     const sender = d.smtpFactory(account, smtp);

@@ -37,14 +37,18 @@ export const createDraftTool: ToolDefinition = {
     }
     assertFolderAllowed(account, drafts);
 
-    const raw = await buildRfc822({
-      from: account.email,
-      to: args.to,
-      cc,
-      subject: args.subject,
-      text: args.body,
-      ...(args.inReplyTo !== undefined ? { inReplyTo: args.inReplyTo, references: [args.inReplyTo] } : {}),
-    });
+    const raw = await buildRfc822(
+      {
+        from: account.email,
+        to: args.to,
+        cc,
+        subject: args.subject,
+        text: args.body,
+        ...(args.inReplyTo !== undefined ? { inReplyTo: args.inReplyTo, references: [args.inReplyTo] } : {}),
+      },
+      // Lets the user (and mail rules) tell AI-written drafts from their own.
+      { extraHeaders: { 'X-MPW-Draft': 'created-by-ai-assistant' } },
+    );
     const appended = await backend.append(drafts, raw, ['\\Draft', '\\Seen']);
 
     let draftId: string | null = null;

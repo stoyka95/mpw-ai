@@ -201,3 +201,38 @@ describe('fetchAutoconfig', () => {
     expect(fetchFn).not.toHaveBeenCalled();
   });
 });
+
+describe('parseAutoconfigXml: ports and literal hosts (M4)', () => {
+  const server = (kind: 'imap' | 'smtp', host: string, port: string): string =>
+    `<${kind === 'imap' ? 'incomingServer' : 'outgoingServer'} type="${kind}"><hostname>${host}</hostname><port>${port}</port><socketType>SSL</socketType></${kind === 'imap' ? 'incomingServer' : 'outgoingServer'}>`;
+
+  it.each([
+    ['imap', '993'],
+    ['imap', '143'],
+    ['smtp', '465'],
+    ['smtp', '587'],
+    ['smtp', '25'],
+  ] as const)('accepts %s on port %s', (kind, port) => {
+    const r = parseAutoconfigXml(xmlWith(server(kind, 'mail.example.test', port)), EMAIL);
+    expect(r?.[kind]?.port).toBe(Number(port));
+  });
+
+  it.each([
+    ['imap', '22'],
+    ['imap', '6379'],
+    ['imap', '8080'],
+    ['imap', '587'],
+    ['smtp', '993'],
+    ['smtp', '3306'],
+    ['smtp', '1'],
+  ] as const)('rejects %s on port %s', (kind, port) => {
+    expect(parseAutoconfigXml(xmlWith(server(kind, 'mail.example.test', port)), EMAIL)).toBeNull();
+  });
+
+  it.each(['127.0.0.1', '10.0.0.1', '169.254.169.254', '2130706433', '0x7f.1', '127.1'])(
+    'rejects the literal/numeric host %s',
+    (host) => {
+      expect(parseAutoconfigXml(xmlWith(server('imap', host, '993')), EMAIL)).toBeNull();
+    },
+  );
+});

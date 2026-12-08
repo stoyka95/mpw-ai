@@ -250,6 +250,88 @@ describe('runDoctor', () => {
   });
 });
 
+describe('doctor gaps: ports, special folders, resolved host', () => {
+  it('prints which ports accepted connections (IMAP 993/143, SMTP 465/587)', async () => {
+    const steps = await runDoctor(
+      { lang: 'en', env: {} },
+      baseDeps(account(), {
+        tcpProbe: async (host, port) => (host.startsWith('imap') ? port === 993 : port === 587),
+      }),
+    );
+    const detail = byId(steps, 'tcp').detail ?? '';
+    expect(detail).toMatch(/IMAP imap\.seznam\.cz: 993 open, 143 closed/);
+    expect(detail).toMatch(/SMTP smtp\.seznam\.cz: 465 closed, 587 open/);
+    expect(detail).toContain('Ports that accepted a connection: IMAP 993, SMTP 587');
+  });
+
+  it('read-only account: SMTP step is skipped but the SMTP ports are still probed and shown', async () => {
+    const probed: string[] = [];
+    const smtpFactory = vi.fn();
+    const steps = await runDoctor(
+      { lang: 'cs', env: {} },
+      baseDeps(account({ permissions: ['read'] }), {
+        smtpFactory,
+        tcpProbe: async (host, port) => {
+          probed.push(`${host}:${port}`);
+          return true;
+        },
+      }),
+    );
+    expect(byId(steps, 'smtp').status).toBe('skip');
+    expect(smtpFactory).not.toHaveBeenCalled();
+    expect(probed).toEqual(expect.arrayContaining(['smtp.seznam.cz:465', 'smtp.seznam.cz:587']));
+    expect(byId(steps, 'tcp').detail).toMatch(/SMTP smtp\.seznam\.cz: 465 otevřený, 587 otevřený/);
+    expect(byId(steps, 'tcp').detail).toContain('SMTP 465');
+  });
+
+  it('prints the special-folder mapping with the real paths and lists the folders', async () => {
+    const folders = new FakeBackend({
+      folders: [
+        { path: 'INBOX', uidValidity: 1, messages: [] },
+        { path: 'INBOX.Koncepty', uidValidity: 1, messages: [] },
+        { path: 'INBOX.Odeslané', uidValidity: 1, messages: [] },
+        { path: 'INBOX.Koš', uidValidity: 1, messages: [] },
+        { path: 'INBOX.Spam', uidValidity: 1, messages: [] },
+      ],
+      delimiter: '.',
+    });
+    const steps = await runDoctor(
+      { lang: 'en', env: {} },
+      baseDeps(account(), { backendFactory: () => folders }),
+    );
+    const detail = byId(steps, 'folders').detail ?? '';
+    expect(detail).toContain('drafts=INBOX.Koncepty');
+    expect(detail).toContain('sent=INBOX.Odeslané');
+    expect(detail).toContain('trash=INBOX.Koš');
+    expect(detail).toContain('junk=INBOX.Spam');
+    expect(detail).toContain('All folders: INBOX, INBOX.Koncepty');
+  });
+
+  it('shows the resolved host in the provider step; a provider-record result has no pin hint', async () => {
+    const steps = await runDoctor({ lang: 'en', env: {} }, baseDeps(account()));
+    expect(byId(steps, 'provider').title).toContain('IMAP host: imap.seznam.cz');
+    expect(byId(steps, 'provider').hint ?? '').not.toMatch(/guessed/);
+  });
+
+  it('heuristic result: hint to pin the host (cs + en)', async () => {
+    const acc = account({ provider: undefined, email: 'user@guess.test' });
+    const guessed: DetectDeps = {
+      ...detectDeps(),
+      probeTls: async (host, port) => host === 'imap.guess.test' && port === 993,
+    };
+    for (const lang of ['en', 'cs'] as const) {
+      const steps = await runDoctor({ lang, env: {} }, baseDeps(acc, { detectDeps: () => guessed }));
+      const provider = byId(steps, 'provider');
+      expect(provider.status).toBe('ok');
+      expect(provider.title).toContain('imap.guess.test');
+      expect(provider.hint).toContain('imap.guess.test');
+      expect(provider.hint).toMatch(
+        lang === 'en' ? /Pin it with MPW_IMAP_HOST/ : /Připněte ho přes MPW_IMAP_HOST/,
+      );
+    }
+  });
+});
+
 describe('doctor i18n', () => {
   it('every doctor/cli key exists in both languages', () => {
     const keys = Object.keys(MESSAGES.en).filter((k) =>

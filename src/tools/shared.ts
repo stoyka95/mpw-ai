@@ -5,6 +5,8 @@ import type { ToolContext } from '../context.js';
 import { MpwError } from '../errors.js';
 import { decodeMessageId, type MessageRef } from '../ids.js';
 import { assertFolderAllowed } from '../security/policy.js';
+import { registrableDomain } from '../security/assess.js';
+import { sanitizeHeaderText } from '../security/pipeline.js';
 import { stripInvisible } from '../security/sanitize.js';
 
 /** Max source bytes fetched for a single message (Plan §9). */
@@ -39,10 +41,44 @@ export function cleanHeader(value: string | undefined, max: number): string {
   return text.length > max ? `${text.slice(0, max)}…` : text;
 }
 
-export function formatAddress(a: Address): string {
-  const name = cleanHeader(a.name, 100);
-  const address = cleanHeader(a.address, 254);
+/**
+ * Header text from an outside party, made safe for the model: invisible characters removed, one line,
+ * length-capped. Injection-like findings are added to `signals` so the tool can report them per item.
+ */
+export function headerText(value: string | undefined, max: number, signals?: Set<string>): string {
+  const r = sanitizeHeaderText(value ?? '', max);
+  if (signals) for (const s of r.signals) signals.add(s);
+  return r.text;
+}
+
+/**
+ * `Name <address>`. Angle brackets and quotes are removed from the display name (and angle brackets /
+ * whitespace from the address) so a name such as `CEO <ceo@bank.com>` cannot fake a second address.
+ */
+export function formatAddress(a: Address, signals?: Set<string>): string {
+  const address = headerText(a.address, 254, signals).replace(/[<>"\s]/g, '');
+  const name = headerText(a.name, 100, signals).replace(/[<>"]/g, '').replace(/\s+/g, ' ').trim();
   return name && name !== address ? `${name} <${address}>` : address;
+}
+
+/** List of signals, or undefined when there are none (so the key can be omitted). */
+export function signalList(signals: Set<string>): string[] | undefined {
+  return signals.size > 0 ? [...signals] : undefined;
+}
+
+/**
+ * Authentication-Results authserv-ids the account trusts: the registrable domain of the resolved IMAP host
+ * plus the ones configured by the user. Without a match the message's SPF/DKIM/DMARC are not trusted.
+ */
+export function trustedAuthservIdsFor(ctx: ToolContext, accountId: string): string[] {
+  const ids: string[] = [];
+  const host = ctx.endpointHost?.(accountId);
+  if (host) {
+    const domain = registrableDomain(host);
+    if (domain) ids.push(domain);
+  }
+  for (const id of ctx.account(accountId).trustedAuthservIds ?? []) ids.push(id);
+  return ids;
 }
 
 /** `\Seen` check that is case-insensitive like IMAP flags. */

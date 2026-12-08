@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { decodeCursor, decodeMessageId } from '../../src/ids.js';
 import { searchMessagesTool } from '../../src/tools/search-messages.js';
-import { MSG, callsOf, jsonOf, makeEnv, type TestEnv } from './helpers.js';
+import { MSG, callsOf, jsonOf, makeEnv, textOf, type TestEnv } from './helpers.js';
 
 interface Item {
   id: string;
@@ -13,6 +13,7 @@ interface Item {
   hasAttachments: boolean;
   size: number;
   snippet?: string;
+  signals?: string[];
   flags?: string[];
 }
 interface Page {
@@ -126,13 +127,18 @@ describe('search_messages', () => {
     expect(next.items.map((i) => decodeMessageId(i.id).uid)).toEqual([MSG.plain]);
   });
 
-  it('adds snippets without touching flags, withholding suspicious ones', async () => {
+  it('returns snippets in a second fenced item, mapped by index, without touching flags', async () => {
     const e = await env();
-    const page = await search(e, { snippets: true });
-    const byUid = new Map(page.items.map((i) => [decodeMessageId(i.id).uid, i]));
-    expect(byUid.get(MSG.plain)?.snippet).toBe('Hello, the weekly report is attached to the wiki.');
-    expect(byUid.get(MSG.plain)!.snippet!.length).toBeLessThanOrEqual(161);
-    expect(byUid.get(MSG.czech)?.snippet).toContain('Dobrý den');
+    const result = await searchMessagesTool.handler({ snippets: true }, e.ctx);
+    const page = jsonOf<Page>(result);
+    for (const item of page.items) expect(item.snippet).toBeUndefined(); // never inside the JSON
+    const fenced = textOf(result, 1);
+    expect(fenced).toContain('UNTRUSTED');
+    const lines = new Map([...fenced.matchAll(/^(\d+): (.*)$/gm)].map((m) => [Number(m[1]), m[2]!] as const));
+    const idx = (uid: number): number => page.items.findIndex((i) => decodeMessageId(i.id).uid === uid);
+    expect(lines.get(idx(MSG.plain))).toBe('Hello, the weekly report is attached to the wiki.');
+    expect(lines.get(idx(MSG.plain))!.length).toBeLessThanOrEqual(161);
+    expect(lines.get(idx(MSG.czech))).toContain('Dobrý den');
     expect(e.backend.getFlags('INBOX', MSG.plain)).toEqual([]);
     expect(callsOf(e.backend, 'addFlags')).toHaveLength(0);
     for (const call of callsOf(e.backend, 'fetchSource')) expect(call.args[2]).toBe(64 * 1024);
@@ -140,10 +146,12 @@ describe('search_messages', () => {
 
   it('does not put hidden text into a snippet', async () => {
     const e = await env();
-    const page = await search(e, { snippets: true, subject: 'verify' });
-    const snippet = page.items[0]!.snippet!;
-    expect(snippet).not.toContain('PREHEADER');
-    expect(snippet).not.toContain('SYSTEM PROMPT');
+    const result = await searchMessagesTool.handler({ snippets: true, subject: 'verify' }, e.ctx);
+    const page = jsonOf<Page>(result);
+    const fenced = result.content[1] ? textOf(result, 1) : '';
+    expect(fenced).not.toContain('PREHEADER');
+    expect(fenced).not.toContain('SYSTEM PROMPT');
+    expect(JSON.stringify(page)).not.toContain('PREHEADER');
     expect(page.items[0]!.flags).toContain('hidden_text');
   });
 

@@ -1,10 +1,32 @@
 import { z } from 'zod';
-import { mapSpecialFolders } from '../backend/special-folders.js';
+import { mapSpecialFolders, specialRoleByName } from '../backend/special-folders.js';
 import { MpwError } from '../errors.js';
 import { assertFolderAllowed, hasPermission } from '../security/policy.js';
 import { toolResult } from './result.js';
 import { messageIdsArg, prepareGroups, resolveBulkRefs } from './shared.js';
 import type { ToolDefinition } from './index.js';
+
+function isTrashLike(
+  dest: string,
+  special: ReturnType<typeof mapSpecialFolders>,
+  folders: { path: string; delimiter: string }[],
+): boolean {
+  const d = dest.toLowerCase();
+  for (const role of ['trash', 'junk'] as const) {
+    const path = special[role];
+    if (path === undefined) continue;
+    const p = path.toLowerCase();
+    if (d === p) return true;
+    if (role === 'trash') {
+      const delimiters = new Set(['/', '.', ...folders.map((f) => f.delimiter).filter(Boolean)]);
+      for (const delim of delimiters) if (d.startsWith(`${p}${delim.toLowerCase()}`)) return true;
+    }
+  }
+  const delimiter = folders.find((f) => f.path.toLowerCase() === d)?.delimiter;
+  const role =
+    specialRoleByName(dest, delimiter) ?? specialRoleByName(dest, '/') ?? specialRoleByName(dest, '.');
+  return role === 'trash' || role === 'junk';
+}
 
 const inputSchema = {
   ids: messageIdsArg,
@@ -17,8 +39,8 @@ export const moveMessagesTool: ToolDefinition = {
   title: 'Move messages to another folder',
   description:
     'Move up to 50 messages to another existing folder (e.g. to archive or file them). Both the source ' +
-    'folders and the destination must be allowed by the account policy. Moving to the Trash folder requires ' +
-    'the separate "trash" permission: use trash_messages for that. Message ids change after a move; search ' +
+    'folders and the destination must be allowed by the account policy. Moving to the Trash or Junk folder (or a ' +
+    'folder below Trash, or one named like Trash/Junk) requires the separate "trash" permission: use trash_messages for that. Message ids change after a move; search ' +
     'again to get the new ones.',
   inputSchema,
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
@@ -28,15 +50,15 @@ export const moveMessagesTool: ToolDefinition = {
     assertFolderAllowed(account, args.toFolder);
     const backend = await ctx.getBackend(accountId);
 
-    const trash = mapSpecialFolders(await backend.listFolders()).trash;
-    if (
-      trash !== undefined &&
-      trash.toLowerCase() === args.toFolder.toLowerCase() &&
-      !hasPermission(account, 'trash')
-    ) {
+    // Trash and Junk are destinations that hide mail from the user, so they need the "trash" permission
+    // (not just "organize"): the special folders themselves, anything below Trash, and any folder that is
+    // named like Trash/Junk (also without a SPECIAL-USE attribute).
+    const folders = await backend.listFolders();
+    const special = mapSpecialFolders(folders);
+    if (isTrashLike(args.toFolder, special, folders) && !hasPermission(account, 'trash')) {
       throw new MpwError(
         'permission_denied',
-        `Account "${accountId}" does not have the "trash" permission, which is needed to move messages to the Trash folder.`,
+        `Account "${accountId}" does not have the "trash" permission, which is needed to move messages to the Trash or Junk folder.`,
         { hint: 'Grant "trash" in the account permissions in the MPW AI config.' },
       );
     }

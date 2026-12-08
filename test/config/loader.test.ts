@@ -167,6 +167,53 @@ describe('loadConfig: file mode', () => {
     expect(err.message).toContain('not valid JSON');
   });
 
+  it('JSON errors name the file and line but never echo file content (L9)', async () => {
+    const file = writeConfig(
+      'bad-secret.json',
+      '{\n  "accounts": {\n    "work": { "email": "user@example.test", "auth": { "passwordEnv": "X" },\n  SECRET-CONTENT-not-a-real-password }\n  }\n}',
+    );
+    const err = await failure({ MPW_CONFIG: file });
+    expect(err.category).toBe('config');
+    expect(err.message).toBe(`config file is not valid JSON at ${file} (line 4)`);
+    expect(err.message).not.toContain('SECRET-CONTENT');
+    expect(err.message).not.toContain('not-a-real-password');
+    expect(JSON.stringify(err.cause ?? '')).not.toContain('SECRET-CONTENT');
+    expect(err.cause).toBeUndefined();
+  });
+
+  it('JSON errors in a file with a BOM or a truncated document still report a line only', async () => {
+    const file = writeConfig('trunc.json', '\uFEFF{\n"accounts": {');
+    const err = await failure({ MPW_CONFIG: file });
+    expect(err.message).toMatch(/^config file is not valid JSON at .+( \(line \d+\))?$/);
+    expect(err.message).not.toContain('accounts');
+  });
+
+  it('rejects insecureTls without imap.host in a config file (M5)', async () => {
+    const file = writeConfig('insecure.json', {
+      accounts: {
+        work: { email: 'user@example.test', auth: { passwordEnv: 'X' }, insecureTls: true },
+      },
+    });
+    const err = await failure({ MPW_CONFIG: file });
+    expect(err.message).toContain('insecureTls');
+    expect(err.message).toContain('imap.host');
+  });
+
+  it('there is no MPW_INSECURE_TLS: the env variable is ignored (M5)', async () => {
+    const cfg = await loadConfig({ MPW_EMAIL: 'user@example.test', MPW_INSECURE_TLS: 'true' });
+    expect(cfg.accounts['default']?.insecureTls).toBe(false);
+  });
+
+  it('MPW_TRUSTED_AUTHSERV_IDS fills trustedAuthservIds', async () => {
+    const cfg = await loadConfig({
+      MPW_EMAIL: 'user@example.test',
+      MPW_TRUSTED_AUTHSERV_IDS: ' MX.Example.Test , other.test ,',
+    });
+    expect(cfg.accounts['default']?.trustedAuthservIds).toEqual(['mx.example.test', 'other.test']);
+    const err = await failure({ MPW_EMAIL: 'user@example.test', MPW_TRUSTED_AUTHSERV_IDS: 'bad host!' });
+    expect(err.message).toContain('trustedAuthservIds');
+  });
+
   it('lists every schema issue with its path', async () => {
     const file = writeConfig('issues.json', {
       accounts: {

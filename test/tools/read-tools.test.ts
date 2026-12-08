@@ -113,7 +113,9 @@ describe('get_message', () => {
   });
 
   it('strips hidden text and flags the injection fixture', async () => {
-    const e = await env();
+    // mx.example.test is the account's own server (registrable domain of the IMAP host), so its
+    // Authentication-Results header is the trusted one; the forged attacker.test header further down is not.
+    const e = await env({ endpointHosts: { main: 'imap.example.test' } });
     const r = await getMessageTool.handler({ id: idOf(MSG.injection) }, e.ctx);
     const meta = jsonOf<{ assessment: { flags: string[]; injectionSignals: string[] } }>(r);
     expect(meta.assessment.flags).toEqual(

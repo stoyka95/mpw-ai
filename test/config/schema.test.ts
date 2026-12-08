@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   configFileSchema,
   DEFAULT_LIMITS,
+  INSECURE_TLS_MESSAGE,
   PERMISSIONS,
   PLAIN_PASSWORD_MESSAGE,
 } from '../../src/config/schema.js';
@@ -134,5 +135,55 @@ describe('configFileSchema rejections', () => {
   it('reports the full issue path for the loader to format', () => {
     const found = issues({ accounts: { work: { email: 'user@example.test', auth: {} } } });
     expect(found.some((i) => i.path === 'accounts.work.auth')).toBe(true);
+  });
+});
+
+describe('insecureTls requires pinned hosts (M5)', () => {
+  const acc = (extra: Record<string, unknown>): unknown => ({
+    accounts: { work: { email: 'user@example.test', auth: { passwordEnv: 'X' }, ...extra } },
+  });
+
+  it('rejects insecureTls: true without imap.host', () => {
+    const i = issues(acc({ insecureTls: true }));
+    expect(i).toHaveLength(1);
+    expect(i[0]?.path).toBe('accounts.work.insecureTls');
+    expect(i[0]?.message).toBe(INSECURE_TLS_MESSAGE);
+    expect(i[0]?.message).toMatch(/imap\.host/);
+    expect(issues(acc({ insecureTls: true, imap: { port: 993 } }))).toHaveLength(1);
+  });
+
+  it('accepts insecureTls: true with imap.host for read-only accounts', () => {
+    expect(issues(acc({ insecureTls: true, imap: { host: 'mail.internal.test' } }))).toEqual([]);
+    expect(
+      issues(acc({ insecureTls: true, imap: { host: 'mail.internal.test' }, permissions: ['draft'] })),
+    ).toEqual([]);
+  });
+
+  it('with the send permission smtp.host is required too', () => {
+    const base = { insecureTls: true, imap: { host: 'mail.internal.test' }, permissions: ['read', 'send'] };
+    const i = issues(acc(base));
+    expect(i).toHaveLength(1);
+    expect(i[0]?.message).toMatch(/smtp\.host/);
+    expect(issues(acc({ ...base, smtp: { host: 'smtp.internal.test' } }))).toEqual([]);
+  });
+
+  it('insecureTls false/absent never needs hosts', () => {
+    expect(issues(acc({}))).toEqual([]);
+    expect(issues(acc({ insecureTls: false, permissions: ['send'] }))).toEqual([]);
+  });
+});
+
+describe('trustedAuthservIds', () => {
+  const acc = (v: unknown): unknown => ({
+    accounts: { work: { email: 'user@example.test', auth: { passwordEnv: 'X' }, trustedAuthservIds: v } },
+  });
+
+  it('is optional, lowercased and validated as host names', () => {
+    const cfg = configFileSchema.parse(acc([' MX.Example.Test ', 'example.test']));
+    expect(cfg.accounts['work']?.trustedAuthservIds).toEqual(['mx.example.test', 'example.test']);
+    expect(configFileSchema.parse(minimal).accounts['work']?.trustedAuthservIds).toBeUndefined();
+    expect(issues(acc(['bad host']))).toHaveLength(1);
+    expect(issues(acc(['a'.repeat(101)]))).toHaveLength(1);
+    expect(issues(acc('example.test'))).toHaveLength(1);
   });
 });

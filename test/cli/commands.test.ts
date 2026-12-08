@@ -7,6 +7,7 @@ import { runInit } from '../../src/cli/init.js';
 import { runProviders } from '../../src/cli/providers.js';
 import { MpwError } from '../../src/errors.js';
 import { getProvider } from '../../src/providers/registry.js';
+import { readVersion } from '../../src/version.js';
 import { captureIo } from './helpers.js';
 
 describe('config-snippet', () => {
@@ -19,7 +20,8 @@ describe('config-snippet', () => {
       };
       const server = json.mcpServers['mpw-ai'];
       expect(server?.command).toBe('npx');
-      expect(server?.args).toEqual(['-y', 'mpw-ai']);
+      expect(server?.args).toEqual(['-y', `mpw-ai@${readVersion()}`]);
+      expect(server?.args[1]).toMatch(/^mpw-ai@\d+\.\d+\.\d+/); // pinned, never a floating `npx mpw-ai`
       expect(server?.env).toEqual({
         MPW_EMAIL: 'user@example.test',
         MPW_PROVIDER: 'seznam',
@@ -35,7 +37,7 @@ describe('config-snippet', () => {
     const io = captureIo();
     runConfigSnippet({ client: 'claude-code', email: 'user@example.test', provider: 'hukot' }, 'cs', io);
     expect(io.stdout.join('\n')).toBe(
-      "claude mcp add mpw-ai -e MPW_EMAIL=user@example.test -e MPW_PROVIDER=hukot -e 'MPW_PASSWORD_COMMAND=pass show mail/work' -- npx -y mpw-ai",
+      `claude mcp add mpw-ai -e MPW_EMAIL=user@example.test -e MPW_PROVIDER=hukot -e 'MPW_PASSWORD_COMMAND=pass show mail/work' -- npx -y mpw-ai@${readVersion()}`,
     );
     expect(io.stderr.join('\n')).toContain('ČITELNÝ TEXT');
   });
@@ -86,6 +88,7 @@ describe('init', () => {
     imap: { host: 'imap.seznam.cz', port: 993, security: 'tls' as const },
     smtp: null,
     detectedBy: 'domain' as const,
+    heuristic: false,
     provider: getProvider('seznam'),
   };
 

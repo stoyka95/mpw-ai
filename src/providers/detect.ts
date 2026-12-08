@@ -6,6 +6,7 @@ import type { AccountConfig, Endpoint, Security } from '../config/schema.js';
 import { MpwError } from '../errors.js';
 import { log } from '../log.js';
 import { fetchAutoconfig as fetchAutoconfigXml } from './autoconfig.js';
+import { isPublicAddress, looksLikeIpLiteral } from './netguard.js';
 import { loadRegistry, type ProviderRecord } from './registry.js';
 
 export type DetectedBy =
@@ -17,6 +18,11 @@ export interface ResolvedEndpoints {
   detectedBy: DetectedBy;
   provider?: ProviderRecord;
   candidates?: Endpoint[]; // probe alternatives (validated), best first
+  /**
+   * True when the endpoints were derived from DNS/published data or probing (`mx`, `autoconfig`, `srv`,
+   * `probe`) instead of an explicit setting or a registry record: the user should pin them (imap.host).
+   */
+  heuristic: boolean;
 }
 
 export interface DetectDeps {
@@ -26,6 +32,12 @@ export interface DetectDeps {
   probeTls(host: string, port: number, insecure: boolean): Promise<boolean>; // full cert validation unless insecure
   probeStartTls(host: string, port: number, insecure: boolean): Promise<boolean>; // must see STARTTLS capability, then upgrade+validate
   registry: ProviderRecord[];
+  /**
+   * All addresses `host` resolves to. Used to refuse DNS-derived hosts that point into private/loopback/
+   * link-local/CGNAT/unique-local space (they would receive the mailbox password). `defaultDetectDeps()` always
+   * provides it; when a test double omits it, the resolution check is skipped (literal IPs are still refused).
+   */
+  lookupHost?(host: string): Promise<string[]>;
 }
 
 const PROBE_TIMEOUT_MS = 5000;
@@ -207,6 +219,13 @@ export function defaultDetectDeps(): DetectDeps {
     probeTls: realProbeTls,
     probeStartTls: realProbeStartTls,
     registry: loadRegistry(),
+    lookupHost: async (host) => {
+      const lookup = dns.promises.lookup(host, { all: true, verbatim: true });
+      const timeout = new Promise<never>((_, reject) => {
+        setTimeout(() => reject(new Error('lookup timeout')), PROBE_TIMEOUT_MS).unref();
+      });
+      return (await Promise.race([lookup, timeout])).map((a) => a.address);
+    },
   };
 }
 
@@ -281,7 +300,10 @@ interface Ctx {
   account: AccountConfig;
   deps: DetectDeps;
   domain: string;
-  insecure: boolean;
+  /** Host -> verdict cache for the public-address check. */
+  publicHosts: Map<string, boolean>;
+  /** DNS-derived hosts that were refused because they resolve to non-public addresses (for the error text). */
+  rejected: string[];
   mx?: { exchange: string; priority: number }[];
 }
 
@@ -296,14 +318,47 @@ async function getMx(ctx: Ctx): Promise<{ exchange: string; priority: number }[]
   return ctx.mx;
 }
 
-/** Probes `host:port` for one security mode. Never throws. */
+/**
+ * Is a DNS-derived `host` safe to talk to (and to send credentials to)? Literal/numeric IP hosts and hosts
+ * that resolve to any private, loopback, link-local, CGNAT, unique-local or other non-global address are
+ * refused (a forged MX/SRV/autoconfig answer could otherwise aim the client at the user's own network).
+ * Not used for hosts the user configured explicitly. Resolution happens again at connect time, so a DNS
+ * rebinding race remains possible; pinning imap.host is the real fix (see the heuristic warning).
+ */
+async function isPublicHost(ctx: Ctx, host: string): Promise<boolean> {
+  const cached = ctx.publicHosts.get(host);
+  if (cached !== undefined) return cached;
+  let ok: boolean;
+  if (looksLikeIpLiteral(host)) {
+    ok = isPublicAddress(host);
+  } else if (ctx.deps.lookupHost) {
+    const lookup = ctx.deps.lookupHost;
+    const addresses = await safe(() => lookup(host), [] as string[], `address lookup ${host}`);
+    ok = addresses.length > 0 && addresses.every(isPublicAddress);
+  } else {
+    ok = true;
+  }
+  if (!ok) {
+    ctx.rejected.push(host);
+    log.warn('auto-detection ignored a host that does not resolve to a public address', { host });
+  }
+  ctx.publicHosts.set(host, ok);
+  return ok;
+}
+
+/** Ports DNS-published SRV targets may use (same set as autoconfig). */
+const SRV_PORTS = new Set([993, 143, 465, 587, 25]);
+
+/** Probes `host:port` for one security mode. Never throws. Never with certificate validation off. */
 async function probeOne(ctx: Ctx, host: string, port: number, security: Security): Promise<boolean> {
   const probe = security === 'tls' ? ctx.deps.probeTls : ctx.deps.probeStartTls;
-  return safe(() => probe(host, port, ctx.insecure), false, `probe ${host}:${port}`);
+  return safe(() => probe(host, port, false), false, `probe ${host}:${port}`);
 }
 
 /** Validated endpoints for `hosts`: all implicit-TLS candidates first, then STARTTLS ones. */
-async function probeHosts(ctx: Ctx, kind: Kind, hosts: string[]): Promise<Endpoint[]> {
+async function probeHosts(ctx: Ctx, kind: Kind, allHosts: string[]): Promise<Endpoint[]> {
+  const checked = await Promise.all(allHosts.map((h) => isPublicHost(ctx, h)));
+  const hosts = allHosts.filter((_, i) => checked[i]);
   const tiers: Endpoint[] = [
     ...hosts.map((host) => ({ host, port: DEFAULT_PORT[kind].tls, security: 'tls' as const })),
     ...hosts.map((host) => ({ host, port: DEFAULT_PORT[kind].starttls, security: 'starttls' as const })),
@@ -354,9 +409,18 @@ async function finish(ctx: Ctx, detectedBy: DetectedBy, found: Found): Promise<R
   if (smtp === null && wantsSmtp(account)) {
     smtp = await probeSmtp(ctx, imap.host);
   }
-  const result: ResolvedEndpoints = { imap, smtp, detectedBy };
+  const heuristic =
+    detectedBy === 'mx' || detectedBy === 'autoconfig' || detectedBy === 'srv' || detectedBy === 'probe';
+  const result: ResolvedEndpoints = { imap, smtp, detectedBy, heuristic };
   if (found.provider) result.provider = found.provider;
   if (found.candidates && found.candidates.length > 0) result.candidates = found.candidates;
+  if (heuristic) {
+    log.warn(
+      `Mail server for ${ctx.domain} was guessed from DNS/published data (${detectedBy}): ${imap.host}:${imap.port}. ` +
+        'The mailbox password is sent to that host. Pin the server with imap.host ("imap": { "host": ... } in the config file) or MPW_IMAP_HOST to be safe.',
+      { domain: ctx.domain, detectedBy, imap: `${imap.host}:${imap.port}` },
+    );
+  }
   log.info('endpoints resolved', {
     domain: ctx.domain,
     detectedBy,
@@ -388,13 +452,22 @@ async function fromProvider(
 
 function failure(ctx: Ctx, tried: string[], provider?: ProviderRecord): MpwError {
   const hostList = tried.length > 0 ? ` Tried: ${tried.join(', ')} (ports 993/143).` : '';
+  const refused =
+    ctx.rejected.length > 0
+      ? ` Ignored (resolve to private or non-public addresses): ${unique(ctx.rejected).slice(0, 5).join(', ')}.`
+      : '';
   const note = provider ? ` ${provider.name}: ${provider.notes.en}` : '';
-  return new MpwError('config', `Could not detect IMAP settings for ${ctx.domain}.${hostList}${note}`, {
-    hint:
-      'Set the server explicitly: MPW_IMAP_HOST / MPW_IMAP_PORT (and MPW_SMTP_HOST / MPW_SMTP_PORT), or "imap": { "host": ... } in the config file, ' +
-      'or pick a provider with MPW_PROVIDER / "provider". If the server uses a self-signed certificate, set "insecureTls": true for this account only after checking it. ' +
-      'Run `mpw-ai providers` to list known providers.',
-  });
+  return new MpwError(
+    'config',
+    `Could not detect IMAP settings for ${ctx.domain}.${hostList}${refused}${note}`,
+    {
+      hint:
+        'Set the server explicitly: MPW_IMAP_HOST / MPW_IMAP_PORT (and MPW_SMTP_HOST / MPW_SMTP_PORT), or "imap": { "host": ... } in the config file, ' +
+        'or pick a provider with MPW_PROVIDER / "provider". Auto-detection never uses private-network hosts; an internal server must be set explicitly. ' +
+        'If the server uses a self-signed certificate, set "insecureTls": true together with imap.host (and smtp.host) only after checking it. ' +
+        'Run `mpw-ai providers` to list known providers.',
+    },
+  );
 }
 
 export async function resolveEndpoints(
@@ -408,7 +481,7 @@ export async function resolveEndpoints(
   if (!DOMAIN_RE.test(domain)) {
     throw new MpwError('config', `Cannot derive a mail domain from "${account.email}".`);
   }
-  const ctx: Ctx = { account, deps, domain, insecure: account.insecureTls };
+  const ctx: Ctx = { account, deps, domain, publicHosts: new Map(), rejected: [] };
   const explicitProvider = account.provider
     ? deps.registry.find((p) => p.id === account.provider?.toLowerCase())
     : undefined;
@@ -422,6 +495,8 @@ export async function resolveEndpoints(
   if (account.imap?.host) {
     const imap = applyOverride('imap', null, account.imap);
     if (!imap) throw new MpwError('config', 'imap.host is invalid.');
+    // The user's own choice: exempt from the public-address check (also when it is reused as an SMTP candidate).
+    ctx.publicHosts.set(imap.host, true);
     if (explicitProvider && !explicitProvider.supported) throw unsupportedError(explicitProvider);
     return finish(ctx, 'explicit-host', {
       imap,
@@ -457,15 +532,17 @@ export async function resolveEndpoints(
 
   // 4. Mozilla autoconfig.
   const auto = await safe(() => deps.fetchAutoconfig(domain, account.email), null, 'autoconfig');
-  if (auto?.imap) {
-    return finish(ctx, 'autoconfig', { imap: auto.imap, smtp: auto.smtp ?? null });
+  if (auto?.imap && (await isPublicHost(ctx, auto.imap.host))) {
+    const smtp = auto.smtp && (await isPublicHost(ctx, auto.smtp.host)) ? auto.smtp : null;
+    return finish(ctx, 'autoconfig', { imap: auto.imap, smtp });
   }
 
   // 5. SRV (RFC 6186).
   const imapSrv = await safe(() => deps.resolveSrv(`_imaps._tcp.${domain}`), [], 'SRV _imaps');
-  const imapTarget = pickSrv(imapSrv);
+  const imapTarget = await pickSrv(ctx, imapSrv);
   if (imapTarget) {
-    const smtpSrv = pickSrv(
+    const smtpSrv = await pickSrv(
+      ctx,
       await safe(() => deps.resolveSrv(`_submissions._tcp.${domain}`), [], 'SRV _submissions'),
     );
     return finish(ctx, 'srv', {
@@ -485,14 +562,18 @@ export async function resolveEndpoints(
   );
 }
 
-/** Lowest priority first, highest weight first; the "." target means "service not available". */
-function pickSrv(
+/**
+ * Lowest priority first, highest weight first; the "." target means "service not available". Targets on
+ * unusual ports or resolving to non-public addresses are skipped.
+ */
+async function pickSrv(
+  ctx: Ctx,
   records: { name: string; port: number; priority: number; weight: number }[],
-): { host: string; port: number } | null {
+): Promise<{ host: string; port: number } | null> {
   const sorted = [...records].sort((a, b) => a.priority - b.priority || b.weight - a.weight);
-  for (const r of sorted) {
+  for (const r of sorted.slice(0, 10)) {
     const host = stripDot(r.name);
-    if (host !== '' && HOST_RE.test(host) && Number.isInteger(r.port) && r.port > 0 && r.port <= 65535) {
+    if (host !== '' && HOST_RE.test(host) && SRV_PORTS.has(r.port) && (await isPublicHost(ctx, host))) {
       return { host, port: r.port };
     }
   }

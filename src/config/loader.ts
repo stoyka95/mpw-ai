@@ -86,6 +86,14 @@ function fromEnv(env: Env, email: string): AppConfig {
   if (smtp) account['smtp'] = smtp;
   const permissions = parsePermissions(env);
   if (permissions) account['permissions'] = permissions;
+  // No MPW_INSECURE_TLS: certificate validation can only be switched off in a config file (see schema.ts).
+  const trusted = pick(env, 'MPW_TRUSTED_AUTHSERV_IDS');
+  if (trusted) {
+    account['trustedAuthservIds'] = trusted
+      .split(',')
+      .map((x) => x.trim())
+      .filter((x) => x !== '');
+  }
 
   const parsed = configFileSchema.safeParse({ accounts: { [ENV_ACCOUNT_ID]: account } });
   if (!parsed.success) {
@@ -95,6 +103,19 @@ function fromEnv(env: Env, email: string): AppConfig {
     );
   }
   return { accounts: parsed.data.accounts, limits: parsed.data.limits, source: 'env' };
+}
+
+/** 1-based line of a JSON.parse failure, derived from the numeric position/line in the engine message only. */
+function jsonErrorLine(source: string, err: unknown): number | null {
+  const message = err instanceof Error ? err.message : '';
+  const lineMatch = /\(line (\d{1,9}) column \d{1,9}\)/.exec(message);
+  if (lineMatch?.[1]) return Number(lineMatch[1]);
+  const posMatch = /position (\d{1,12})/.exec(message);
+  if (!posMatch?.[1]) return null;
+  const pos = Math.min(Number(posMatch[1]), source.length);
+  let line = 1;
+  for (let i = source.indexOf('\n'); i !== -1 && i < pos; i = source.indexOf('\n', i + 1)) line++;
+  return line;
 }
 
 function fromFile(path: string): AppConfig {
@@ -114,12 +135,16 @@ function fromFile(path: string): AppConfig {
     });
   }
   let json: unknown;
+  const source = text.replace(/^\uFEFF/, '');
   try {
-    json = JSON.parse(text.replace(/^\uFEFF/, ''));
+    json = JSON.parse(source);
   } catch (err) {
-    throw new MpwError('config', `Config file ${path} is not valid JSON: ${(err as Error).message}`, {
-      cause: err,
-    });
+    // The engine's message quotes a snippet of the file, which may sit next to secrets: report the line only.
+    const line = jsonErrorLine(source, err);
+    throw new MpwError(
+      'config',
+      `config file is not valid JSON at ${path}${line !== null ? ` (line ${line})` : ''}`,
+    );
   }
   const parsed = configFileSchema.safeParse(json);
   if (!parsed.success) {

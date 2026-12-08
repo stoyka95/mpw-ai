@@ -3,6 +3,7 @@ import type { Address, RawMessage } from '../backend/types.js';
 import { MpwError } from '../errors.js';
 import { assessMessage, type Assessment } from './assess.js';
 import { fenceUntrusted } from './fence.js';
+import { findInjectionSignals } from './injection-patterns.js';
 import { htmlToSafeText, plainToSafeText, stripInvisible, type SanitizeResult } from './sanitize.js';
 
 export interface RenderedMessage {
@@ -46,6 +47,25 @@ const PARSER_OPTIONS = {
 interface Cleaned {
   text: string;
   removed: number;
+}
+
+/**
+ * Cleans one untrusted header-like string (search result subject/from, file names, folder names) for the model:
+ * invisible characters removed, flattened to one line, length-capped (with an ellipsis) and checked for
+ * injection phrases. `invisibleRemoved` counts the dropped code points.
+ */
+export function sanitizeHeaderText(
+  s: string,
+  maxLen = 300,
+): { text: string; invisibleRemoved: number; signals: string[] } {
+  // Bound the work first: nothing beyond a generous multiple of the cap can survive anyway.
+  const bounded = s.length > maxLen * 8 + 64 ? s.slice(0, maxLen * 8 + 64) : s;
+  const cleaned = cleanHeaderText(bounded, maxLen);
+  return {
+    text: cleaned.text,
+    invisibleRemoved: cleaned.removed,
+    signals: findInjectionSignals(cleaned.text),
+  };
 }
 
 function cleanHeaderText(value: string | undefined, max: number): Cleaned {
@@ -116,7 +136,14 @@ function truncateText(text: string, maxChars: number): { text: string; truncated
 
 export async function renderMessageForModel(
   raw: RawMessage,
-  opts: { maxChars: number },
+  opts: {
+    maxChars: number;
+    /**
+     * authserv-ids of the receiving mail system (e.g. the registrable domain of the IMAP host). Only an
+     * Authentication-Results header from one of them is believed; default [] -> spf/dkim/dmarc 'unknown'.
+     */
+    trustedAuthservIds?: string[];
+  },
 ): Promise<RenderedMessage> {
   const parsed = await simpleParser(raw.source, PARSER_OPTIONS);
 
@@ -154,6 +181,7 @@ export async function renderMessageForModel(
     },
     bodyText: sanitized.text,
     subject: subject.text,
+    trustedAuthservIds: opts.trustedAuthservIds ?? [],
   });
 
   const cut = truncateText(sanitized.text, opts.maxChars);
@@ -182,7 +210,7 @@ export async function renderMessageForModel(
     assessment,
     attachments,
     body: fenceUntrusted(cut.text),
-    truncated: cut.truncated || raw.truncated,
+    truncated: cut.truncated || raw.truncated || sanitized.inputTruncated === true,
   };
 }
 
@@ -201,13 +229,24 @@ function decode(buf: Buffer, charset: string | undefined): string {
   }
 }
 
+export const DEFAULT_ATTACHMENT_MAX_CHARS = 20000;
+
 export async function renderAttachmentForModel(
   raw: RawMessage,
   attachmentId: string,
-): Promise<{ filename: string; contentType: string; body: string; truncated: boolean }> {
+  opts: { maxChars?: number } = {},
+): Promise<{
+  filename: string;
+  contentType: string;
+  body: string;
+  truncated: boolean;
+  /** Injection phrases found in the (sanitised) attachment text. */
+  signals: string[];
+}> {
   const m = /^a(\d{1,4})$/.exec(attachmentId);
   if (!m?.[1]) throw new MpwError('invalid_id', 'Invalid attachment id.');
   const index = Number(m[1]);
+  const maxChars = Math.max(0, Math.floor(opts.maxChars ?? DEFAULT_ATTACHMENT_MAX_CHARS));
 
   const parsed = await simpleParser(raw.source, PARSER_OPTIONS);
   const att = parsed.attachments[index];
@@ -236,12 +275,14 @@ export async function renderAttachmentForModel(
   const decoded = decode(bytes, charset);
 
   const isHtml = contentType.split(';')[0]?.trim() === 'text/html';
-  const text = isHtml ? htmlToSafeText(decoded).text : plainToSafeText(decoded).text;
+  const sanitized = isHtml ? htmlToSafeText(decoded) : plainToSafeText(decoded);
+  const cut = truncateText(sanitized.text, maxChars);
 
   return {
     filename,
     contentType: cleanHeaderText(contentType, 100).text,
-    body: fenceUntrusted(text, { label: 'attachment' }),
-    truncated: tooBig || raw.truncated,
+    body: fenceUntrusted(cut.text, { label: 'attachment' }),
+    truncated: tooBig || raw.truncated || cut.truncated || sanitized.inputTruncated === true,
+    signals: findInjectionSignals(`${filename}\n${cut.text}`),
   };
 }

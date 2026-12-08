@@ -76,6 +76,8 @@ export interface TestEnvOptions {
   limits?: Partial<Limits>;
   folderSet?: FakeFolder[];
   capabilities?: string[];
+  /** IMAP host per account id (what the real factory would have resolved). */
+  endpointHosts?: Record<string, string>;
 }
 
 /** A real buildContext() over FakeBackends, a temp outbox directory and an in-memory audit log. */
@@ -98,6 +100,7 @@ export async function makeEnv(opts: TestEnvOptions = {}): Promise<TestEnv> {
     },
     outboxDir,
     auditPath: null,
+    ...(opts.endpointHosts ? { endpointHosts: opts.endpointHosts } : {}),
   });
   const first = Object.keys(accounts)[0]!;
   await ctx.getBackend(first); // make `backend` available synchronously

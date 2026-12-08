@@ -1,4 +1,5 @@
 import { t, type Lang } from '../i18n.js';
+import { readVersion } from '../version.js';
 import { UsageError, optionString, type Io } from './io.js';
 
 export const CLIENTS = ['claude-desktop', 'claude-code', 'cursor'] as const;
@@ -24,16 +25,22 @@ function shellQuote(value: string): string {
   return /^[A-Za-z0-9_@%+=:,./-]+$/.test(value) ? value : `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
+/** `mpw-ai@<version>`: pinned so a later (possibly compromised) release is never fetched by `npx -y` silently. */
+export function packageSpec(): string {
+  const version = readVersion();
+  return version === '0.0.0' ? 'mpw-ai' : `mpw-ai@${version}`;
+}
+
 export function buildSnippet(client: Client, input: SnippetInput): string {
   const env = snippetEnv(input);
   if (client === 'claude-code') {
     const flags = Object.entries(env)
       .map(([k, v]) => `-e ${shellQuote(`${k}=${v}`)}`)
       .join(' ');
-    return `claude mcp add mpw-ai ${flags} -- npx -y mpw-ai`;
+    return `claude mcp add mpw-ai ${flags} -- npx -y ${packageSpec()}`;
   }
   return JSON.stringify(
-    { mcpServers: { 'mpw-ai': { command: 'npx', args: ['-y', 'mpw-ai'], env } } },
+    { mcpServers: { 'mpw-ai': { command: 'npx', args: ['-y', packageSpec()], env } } },
     null,
     2,
   );

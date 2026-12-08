@@ -34,6 +34,63 @@ export interface AuthResults {
   dkim: AuthVerdict;
   dmarc: AuthVerdict;
   authservId: string | null;
+  /** Set (true) when Authentication-Results headers exist but none comes from a trusted server. */
+  untrusted?: boolean;
+}
+
+export interface AuthOptions {
+  /**
+   * authserv-ids (hostnames) of the receiving mail system. An Authentication-Results header is only believed
+   * when its authserv-id equals one of these or is a subdomain of one. Default: none (everything is 'unknown').
+   */
+  trustedAuthservIds?: string[];
+}
+
+const MAX_AUTHSERV_ID_CHARS = 100;
+const MAX_AUTH_HEADER_CHARS = 8000;
+const MAX_AUTH_HEADERS = 20;
+
+// Second-level suffixes where the registrable domain has three labels (naive; no public-suffix list).
+const SECOND_LEVEL_SUFFIXES = new Set(
+  (
+    'co.uk org.uk ac.uk gov.uk me.uk ltd.uk plc.uk net.uk com.au net.au org.au edu.au gov.au co.nz org.nz net.nz ' +
+    'co.jp ne.jp or.jp ac.jp com.br net.br org.br com.cn net.cn org.cn com.mx org.mx co.za org.za co.in net.in ' +
+    'org.in com.tr com.ar com.hk com.sg com.tw co.il co.kr or.kr com.ua com.pl net.pl org.pl'
+  ).split(' '),
+);
+
+/**
+ * Naive registrable domain of a host name: the last two labels, or three when the last two form a well-known
+ * second-level suffix (`co.uk`, `com.au`, ...). Lowercased, trailing dot and port removed; IP literals and
+ * single-label names are returned unchanged. NOT a public-suffix-list implementation: unknown multi-label
+ * suffixes (e.g. `pvt.k12.ma.us`) are over-broad. Used to derive the default trusted authserv-id.
+ */
+export function registrableDomain(host: string): string {
+  let h = host.trim().toLowerCase().replace(/\.+$/, '');
+  if (h.split(':').length === 2) h = h.replace(/:\d+$/, '');
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(h) || h.includes(':')) return h;
+  const labels = h.split('.').filter(Boolean);
+  if (labels.length <= 2) return labels.join('.');
+  const last2 = labels.slice(-2).join('.');
+  return labels.slice(SECOND_LEVEL_SUFFIXES.has(last2) ? -3 : -2).join('.');
+}
+
+function normalizeTrusted(ids: string[] | undefined): string[] {
+  return (ids ?? [])
+    .map((x) => x.trim().toLowerCase().replace(/\.+$/, ''))
+    .filter((x) => /^[a-z0-9.-]{1,100}$/.test(x));
+}
+
+function isTrustedId(id: string, trusted: string[]): boolean {
+  return trusted.some((t) => id === t || id.endsWith(`.${t}`));
+}
+
+/** First token of the first segment, only if it is a plausible host name (<= 100 chars of [A-Za-z0-9.-]). */
+function extractAuthservId(first: string): string | null {
+  const idToken = (first.split(';', 1)[0] ?? '').trim().split(/\s+/)[0] ?? '';
+  if (idToken.length === 0 || idToken.length > MAX_AUTHSERV_ID_CHARS) return null;
+  if (!/^[A-Za-z0-9.-]+$/.test(idToken)) return null;
+  return idToken.toLowerCase();
 }
 
 const VERDICTS: ReadonlySet<string> = new Set([
@@ -91,20 +148,33 @@ function stripComments(s: string): string {
 }
 
 /**
- * RFC 8601. Only the first (topmost) header counts: it was added by the receiving server, the lower ones
- * may have been forged by the sender. Missing header or missing method -> 'unknown' (never pretend).
+ * RFC 8601. Only a header written by the receiving server may be believed: the topmost header whose
+ * authserv-id equals (case-insensitive) or is a subdomain of one of `opts.trustedAuthservIds` is used; headers
+ * further down, or from any other authserv-id, may have been forged by the sender. No trusted ids (the
+ * default), no trusted header, a missing header or a missing method -> 'unknown' (never pretend).
  */
-export function parseAuthResults(headerValues: string[]): AuthResults {
-  const first = headerValues[0];
-  if (first === undefined || first.trim() === '') {
-    return { spf: 'unknown', dkim: 'unknown', dmarc: 'unknown', authservId: null };
+export function parseAuthResults(headerValues: string[], opts: AuthOptions = {}): AuthResults {
+  const unknown: AuthResults = { spf: 'unknown', dkim: 'unknown', dmarc: 'unknown', authservId: null };
+  const headers = headerValues
+    .slice(0, MAX_AUTH_HEADERS)
+    .map((h) => h.slice(0, MAX_AUTH_HEADER_CHARS))
+    .filter((h) => h.trim() !== '');
+  if (headers.length === 0) return unknown;
+
+  const trusted = normalizeTrusted(opts.trustedAuthservIds);
+  let chosen: { segments: string[]; id: string } | null = null;
+  for (const h of headers) {
+    const segments = stripComments(headerBody(h)).split(';');
+    const id = extractAuthservId(segments[0] ?? '');
+    if (id !== null && isTrustedId(id, trusted)) {
+      chosen = { segments, id };
+      break;
+    }
   }
-  const segments = stripComments(headerBody(first)).split(';');
-  const idToken = (segments[0] ?? '').trim().split(/\s+/)[0] ?? '';
-  const authservId = idToken ? idToken.toLowerCase() : null;
+  if (!chosen) return { ...unknown, untrusted: true };
 
   const found: Record<'spf' | 'dkim' | 'dmarc', AuthVerdict[]> = { spf: [], dkim: [], dmarc: [] };
-  for (const seg of segments.slice(1)) {
+  for (const seg of chosen.segments.slice(1)) {
     const m = /^\s*(spf|dkim|dmarc)\s*=\s*([A-Za-z]+)/i.exec(seg);
     if (!m?.[1] || !m[2]) continue;
     found[m[1].toLowerCase() as 'spf' | 'dkim' | 'dmarc'].push(normalizeVerdict(m[2]));
@@ -113,7 +183,7 @@ export function parseAuthResults(headerValues: string[]): AuthResults {
     spf: combine(found.spf, false),
     dkim: combine(found.dkim, true),
     dmarc: combine(found.dmarc, false),
-    authservId,
+    authservId: chosen.id,
   };
 }
 
@@ -163,8 +233,12 @@ export function assessMessage(input: {
   sanitize: SanitizeResult;
   bodyText: string;
   subject: string;
+  /** See {@link AuthOptions.trustedAuthservIds}. Default: none, so authentication stays 'unknown'. */
+  trustedAuthservIds?: string[];
 }): Assessment {
-  const auth = parseAuthResults(input.authResults);
+  const auth = parseAuthResults(input.authResults, {
+    trustedAuthservIds: input.trustedAuthservIds ?? [],
+  });
   const fromDomains = input.from.map((a) => domainOf(a.address)).filter((d): d is string => d !== null);
   const fromDomain = fromDomains[0] ?? null;
 
@@ -200,8 +274,16 @@ export function assessMessage(input: {
   if (displayNameSpoof) flags.push('display_name_spoof');
 
   const notes: string[] = [];
-  if (auth.authservId === null) {
+  if (auth.untrusted) {
+    notes.push('authentication-results not from a trusted server');
+  } else if (auth.authservId === null) {
     notes.push('No Authentication-Results header: sender authenticity was not verified by the mail server.');
+  }
+  if (input.sanitize.inputTruncated) {
+    notes.push('The message was very large or complex: only part of its HTML was analysed.');
+  }
+  if (input.sanitize.simplifiedRender) {
+    notes.push('The HTML was extremely complex and rendered in simplified form: link text was not compared.');
   }
 
   return {

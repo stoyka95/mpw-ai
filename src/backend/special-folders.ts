@@ -102,3 +102,15 @@ export function mapSpecialFolders(folders: FolderInfo[]): Partial<Record<Special
   }
   return result;
 }
+
+/**
+ * Role implied by the NAME alone (last path segment, case- and diacritics-insensitive), e.g. `Koš` or
+ * `INBOX.Spam`. Used to recognise trash-like folders that carry no SPECIAL-USE attribute. `INBOX` itself has
+ * no role.
+ */
+export function specialRoleByName(path: string, delimiter?: string | null): SpecialRole | undefined {
+  if (path.toUpperCase() === 'INBOX') return undefined;
+  const parts = (delimiter ? path.split(delimiter) : [path]).filter((p) => p.length > 0);
+  const last = normalizeFolderName(parts[parts.length - 1] ?? path);
+  return ROLES.find((role) => NAME_LOOKUP[role].has(last));
+}

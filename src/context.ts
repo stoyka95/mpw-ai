@@ -40,6 +40,11 @@ export interface ToolContext {
   outbox: OutboxPort;
   audit: Pick<AuditLog, 'write'>;
   rateLimiter: Pick<RateLimiter, 'check'>;
+  /**
+   * IMAP host the account's backend was resolved to (known once `getBackend` has run); used to decide which
+   * Authentication-Results headers come from the account's own mail server.
+   */
+  endpointHost?(accountId: string): string | undefined;
   /** Mini doctor; optional. */
   accountStatus?(accountId: string): Promise<unknown>;
   /** Closes every backend connection that was opened. Safe to call more than once. */
@@ -54,11 +59,18 @@ export interface BuildContextOptions {
   auditPath?: string | null;
   /** Test seam: replaces the file-based outbox. */
   outbox?: OutboxPort;
+  /** Test seam: IMAP host per account id for custom `backendFactory`s (the default factory reports its own). */
+  endpointHosts?: Record<string, string>;
 }
 
 /** Default backend: endpoint detection (no password involved) + a lazy imapflow connection. */
-export async function defaultBackendFactory(id: string, acc: AccountConfig): Promise<MailBackend> {
+export async function defaultBackendFactory(
+  id: string,
+  acc: AccountConfig,
+  onResolved?: (host: string) => void,
+): Promise<MailBackend> {
   const resolved = await resolveEndpoints(acc);
+  onResolved?.(resolved.imap.host);
   log.info('mail endpoint resolved', {
     account: id,
     host: resolved.imap.host,
@@ -81,7 +93,11 @@ export async function defaultBackendFactory(id: string, acc: AccountConfig): Pro
 /** Runtime wiring: backends (one per account, created lazily), outbox, audit log and rate limiter. */
 export async function buildContext(opts: BuildContextOptions): Promise<ToolContext> {
   const { config } = opts;
-  const factory = opts.backendFactory ?? defaultBackendFactory;
+  const endpointHosts = new Map<string, string>(Object.entries(opts.endpointHosts ?? {}));
+  const factory =
+    opts.backendFactory ??
+    ((id: string, acc: AccountConfig) =>
+      defaultBackendFactory(id, acc, (host) => void endpointHosts.set(id, host)));
 
   let outbox = opts.outbox;
   if (!outbox) {
@@ -139,5 +155,17 @@ export async function buildContext(opts: BuildContextOptions): Promise<ToolConte
     );
   };
 
-  return { config, getBackend, account, defaultAccountId, outbox, audit, rateLimiter, closeAll };
+  const endpointHost = (accountId: string): string | undefined => endpointHosts.get(accountId);
+
+  return {
+    config,
+    getBackend,
+    account,
+    defaultAccountId,
+    outbox,
+    audit,
+    rateLimiter,
+    endpointHost,
+    closeAll,
+  };
 }

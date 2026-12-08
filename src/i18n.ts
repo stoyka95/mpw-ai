@@ -93,6 +93,10 @@ const en: Messages = {
   'outbox.created': 'Created',
   'outbox.expires': 'Expires',
   'outbox.prompt': 'Type yes to send: ',
+  'outbox.needs_tty':
+    'Approval must be typed by a human in an interactive terminal (stdin and stderr must be terminals). It cannot be piped or scripted. Nothing was sent.',
+  'outbox.truncated': '({n} more characters not shown — use `mpw-ai outbox show {id}`)',
+  'outbox.body_chars': 'Body: {n} characters',
   'outbox.sent': 'Sent. Entry {id} is marked as sent.',
   'outbox.declined': 'Not sent (the answer was not exactly "yes"). Entry {id} is still pending.',
   'outbox.rejected': 'Entry {id} was rejected and will not be sent.',
@@ -105,7 +109,9 @@ const en: Messages = {
   'doctor.config.fail': 'Configuration could not be loaded',
   'doctor.config.hint_account': 'Use --account with one of the configured account ids.',
   'doctor.config.skip': 'Configuration check skipped',
-  'doctor.provider.ok': 'Provider: {provider} (found by: {detectedBy})',
+  'doctor.provider.ok': 'Provider: {provider} (found by: {detectedBy}; IMAP host: {host})',
+  'doctor.provider.heuristic':
+    'The server {host} was guessed (not published by the provider or the domain). Pin it with MPW_IMAP_HOST / MPW_SMTP_HOST or imap/smtp in the config so a look-alike host can never be picked.',
   'doctor.provider.unknown': 'unknown provider',
   'doctor.provider.unverified':
     'The settings of provider "{id}" are not fully verified. Please send a PR with the result of this check.',
@@ -121,6 +127,10 @@ const en: Messages = {
     'Probably a wrong port or security setting: use 993 with tls or 143 with starttls.',
   'doctor.tcp.fail': 'TCP: IMAP port {port} is not reachable',
   'doctor.tcp.skip': 'TCP check skipped',
+  'doctor.tcp.open': 'open',
+  'doctor.tcp.closed': 'closed',
+  'doctor.tcp.accepted': 'Ports that accepted a connection',
+  'doctor.tcp.none_open': 'none',
   'doctor.tls.ok': 'TLS: handshake succeeded and the certificate is valid',
   'doctor.tls.fail': 'TLS: the secure connection failed',
   'doctor.tls.insecure_warning':
@@ -142,6 +152,8 @@ const en: Messages = {
   'doctor.capabilities.skip': 'Capabilities skipped',
   'doctor.folders.ok': 'Folders: {count} found',
   'doctor.folders.fail': 'Folders could not be listed',
+  'doctor.folders.mapping': 'Special folders',
+  'doctor.folders.all': 'All folders',
   'doctor.folders.hint':
     'Special folders not found: {missing}. Moving to trash and saving drafts will not work until the folders exist.',
   'doctor.folders.skip': 'Folders skipped',
@@ -227,6 +239,10 @@ const cs: Messages = {
   'outbox.created': 'Vytvořeno',
   'outbox.expires': 'Vyprší',
   'outbox.prompt': 'Pro odeslání napište yes: ',
+  'outbox.needs_tty':
+    'Schválení musí napsat člověk v interaktivním terminálu (stdin i stderr musí být terminály). Nelze ho předat rourou ani skriptem. Nic nebylo odesláno.',
+  'outbox.truncated': '(dalších {n} znaků se nezobrazuje — použijte `mpw-ai outbox show {id}`)',
+  'outbox.body_chars': 'Tělo: {n} znaků',
   'outbox.sent': 'Odesláno. Záznam {id} je označen jako odeslaný.',
   'outbox.declined': 'Neodesláno (odpověď nebyla přesně „yes“). Záznam {id} stále čeká na schválení.',
   'outbox.rejected': 'Záznam {id} byl zamítnut a nebude odeslán.',
@@ -239,7 +255,9 @@ const cs: Messages = {
   'doctor.config.fail': 'Konfiguraci se nepodařilo načíst',
   'doctor.config.hint_account': 'Použijte --account s některým z nastavených ID účtů.',
   'doctor.config.skip': 'Kontrola konfigurace přeskočena',
-  'doctor.provider.ok': 'Poskytovatel: {provider} (nalezeno přes: {detectedBy})',
+  'doctor.provider.ok': 'Poskytovatel: {provider} (nalezeno přes: {detectedBy}; IMAP server: {host})',
+  'doctor.provider.heuristic':
+    'Server {host} byl odhadnut (nepublikoval ho poskytovatel ani doména). Připněte ho přes MPW_IMAP_HOST / MPW_SMTP_HOST nebo imap/smtp v konfiguraci, aby nešlo omylem vybrat podobný cizí server.',
   'doctor.provider.unknown': 'neznámý poskytovatel',
   'doctor.provider.unverified':
     'Nastavení poskytovatele „{id}“ není plně ověřeno. Pošlete prosím PR s výsledkem této kontroly.',
@@ -256,6 +274,10 @@ const cs: Messages = {
     'Nejspíš špatný port nebo zabezpečení: použijte 993 s tls nebo 143 se starttls.',
   'doctor.tcp.fail': 'TCP: IMAP port {port} není dostupný',
   'doctor.tcp.skip': 'Kontrola TCP přeskočena',
+  'doctor.tcp.open': 'otevřený',
+  'doctor.tcp.closed': 'zavřený',
+  'doctor.tcp.accepted': 'Porty, které přijaly spojení',
+  'doctor.tcp.none_open': 'žádný',
   'doctor.tls.ok': 'TLS: spojení navázáno a certifikát je platný',
   'doctor.tls.fail': 'TLS: zabezpečené spojení se nezdařilo',
   'doctor.tls.insecure_warning':
@@ -277,6 +299,8 @@ const cs: Messages = {
   'doctor.capabilities.skip': 'Schopnosti přeskočeny',
   'doctor.folders.ok': 'Složky: nalezeno {count}',
   'doctor.folders.fail': 'Složky se nepodařilo vypsat',
+  'doctor.folders.mapping': 'Speciální složky',
+  'doctor.folders.all': 'Všechny složky',
   'doctor.folders.hint':
     'Nenalezené speciální složky: {missing}. Přesun do koše a ukládání konceptů nebude fungovat, dokud složky neexistují.',
   'doctor.folders.skip': 'Složky přeskočeny',

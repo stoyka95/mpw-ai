@@ -21,6 +21,10 @@ export interface SanitizeResult {
   links: LinkInfo[];
   imagesRemoved: number;
   commentsRemoved: number;
+  /** Part of the input (HTML beyond MAX_HTML_CHARS, or CSS beyond MAX_STYLE_CHARS) was not analysed. */
+  inputTruncated?: boolean;
+  /** The cheap linear renderer was used (too many tags / too deep nesting); links are only listed, not compared. */
+  simplifiedRender?: boolean;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -52,7 +56,13 @@ export function stripInvisible(text: string): { text: string; removed: number } 
 // ---------------------------------------------------------------------------------------------
 
 const HIDDEN_MARK = 'data-mpw-hidden';
-const MAX_HTML_CHARS = 2_000_000;
+/** HTML beyond this is cut before it reaches sanitize-html (CPU DoS guard). */
+export const MAX_HTML_CHARS = 500_000;
+/** Total CSS (comments and runs of whitespace removed) examined in all <style> blocks. */
+export const MAX_STYLE_CHARS = 50_000;
+/** More tags than this (or nesting deeper than MAX_NESTING) -> cheap linear renderer instead of sanitize-html. */
+export const MAX_TAGS = 20_000;
+export const MAX_NESTING = 500;
 
 const ZERO_LENGTH = /^[+-]?0*\.?0+(?:px|pt|em|rem|ex|ch|%|cm|mm|in|pc|vw|vh)?$/;
 const OFFSCREEN = /^-\s*(\d{4,})(?:\.\d+)?(?:px|pt|em|rem|%)?$/;
@@ -223,20 +233,35 @@ function declarationsHide(d: StyleDecl, whiteRule: boolean, bgAttr?: string): bo
   return false;
 }
 
-/** Strips CSS comments and at-rule blocks (`@media {...}`), which are not unconditional. */
-function stripAtRules(css: string): string {
-  const src = css.replace(/\/\*[\s\S]*?\*\//g, '');
+/** Removes `/* ... *\/` comments in linear time; an unterminated comment swallows the rest (as in CSS). */
+function stripCssComments(css: string): string {
   let out = '';
+  let pos = 0;
+  for (;;) {
+    const open = css.indexOf('/*', pos);
+    if (open < 0) return out + css.slice(pos);
+    out += css.slice(pos, open);
+    const close = css.indexOf('*/', open + 2);
+    if (close < 0) return out;
+    out += ' ';
+    pos = close + 2;
+  }
+}
+
+/** Strips CSS comments and at-rule blocks (`@media {...}`), which are not unconditional. Linear time. */
+function stripAtRules(css: string): string {
+  const src = stripCssComments(css);
+  const parts: string[] = [];
   let i = 0;
   while (i < src.length) {
-    const ch = src[i];
-    if (ch !== '@') {
-      out += ch;
-      i++;
-      continue;
+    const at = src.indexOf('@', i);
+    if (at < 0) {
+      parts.push(src.slice(i));
+      break;
     }
+    parts.push(src.slice(i, at));
     // Skip the at-rule: up to ';' or a balanced {...} block.
-    let j = i;
+    let j = at;
     while (j < src.length && src[j] !== '{' && src[j] !== ';') j++;
     if (src[j] === '{') {
       let depth = 0;
@@ -255,33 +280,92 @@ function stripAtRules(css: string): string {
     }
     i = j;
   }
-  return out;
+  return parts.join('');
 }
 
 interface HiddenRules {
   classes: Set<string>;
   ids: Set<string>;
+  /** The CSS budget was exhausted: later rules were not looked at. */
+  truncated: boolean;
 }
 
-/** Collects simple `.class` / `#id` selectors from `<style>` blocks whose rules hide content. */
-function collectHiddenRules(html: string): HiddenRules {
-  const rules: HiddenRules = { classes: new Set(), ids: new Set() };
-  const styleRe = /<style\b[^>]*>([\s\S]*?)<\/style\s*>/gi;
-  let sm: RegExpExecArray | null;
-  while ((sm = styleRe.exec(html)) !== null) {
-    const css = stripAtRules(sm[1] ?? '');
-    const ruleRe = /([^{}]+)\{([^{}]*)\}/g;
-    let rm: RegExpExecArray | null;
-    while ((rm = ruleRe.exec(css)) !== null) {
-      if (!declarationsHide(parseDeclarations(rm[2] ?? ''), false)) continue;
-      for (const sel of (rm[1] ?? '').split(',')) {
-        const s = sel.trim();
-        const c = /^(?:[a-z][a-z0-9]*)?\.([\w-]+)$/i.exec(s);
-        if (c?.[1]) rules.classes.add(c[1].toLowerCase());
-        const id = /^(?:[a-z][a-z0-9]*)?#([\w-]+)$/i.exec(s);
-        if (id?.[1]) rules.ids.add(id[1].toLowerCase());
-      }
+/** ASCII-only lowercase (keeps string length, unlike toLowerCase for some Unicode letters). */
+function asciiLower(s: string): string {
+  return s.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32));
+}
+
+/** Registers the selectors of every rule in `css` whose declarations hide content. Linear scan, no regex backtracking. */
+function collectRulesFrom(css: string, rules: HiddenRules): void {
+  let selStart = 0;
+  let pos = 0;
+  let closeIdx = -2;
+  while (pos < css.length) {
+    const open = css.indexOf('{', pos);
+    if (open < 0) return;
+    if (closeIdx < open) {
+      closeIdx = css.indexOf('}', open + 1);
+      if (closeIdx < 0) return;
     }
+    const nextOpen = css.indexOf('{', open + 1);
+    if (nextOpen !== -1 && nextOpen < closeIdx) {
+      // Nested braces (not a plain rule): the inner block starts a new selector.
+      selStart = open + 1;
+      pos = open + 1;
+      continue;
+    }
+    const selector = css.slice(selStart, open);
+    const body = css.slice(open + 1, closeIdx);
+    selStart = closeIdx + 1;
+    pos = closeIdx + 1;
+    if (selector.trim() === '' || !declarationsHide(parseDeclarations(body), false)) continue;
+    for (const sel of selector.split(',')) {
+      const s = sel.trim();
+      const c = /^(?:[a-z][a-z0-9]*)?\.([\w-]+)$/i.exec(s);
+      if (c?.[1]) rules.classes.add(c[1].toLowerCase());
+      const id = /^(?:[a-z][a-z0-9]*)?#([\w-]+)$/i.exec(s);
+      if (id?.[1]) rules.ids.add(id[1].toLowerCase());
+    }
+  }
+}
+
+/**
+ * Collects simple `.class` / `#id` selectors from `<style>` blocks whose rules hide content.
+ * Linear `indexOf` scan (no regular expression over attacker-sized input); at most MAX_STYLE_CHARS of CSS
+ * are examined in total (after removing comments and collapsing whitespace, so padding does not eat the budget).
+ */
+function collectHiddenRules(html: string, lower: string): HiddenRules {
+  const rules: HiddenRules = { classes: new Set(), ids: new Set(), truncated: false };
+  let budget = MAX_STYLE_CHARS;
+  let pos = 0;
+  for (;;) {
+    const open = lower.indexOf('<style', pos);
+    if (open < 0) break;
+    const after = lower.charAt(open + 6);
+    if (after !== '>' && after !== '/' && !/\s/.test(after)) {
+      pos = open + 6;
+      continue;
+    }
+    const tagEnd = lower.indexOf('>', open + 6);
+    if (tagEnd < 0) break;
+    const close = lower.indexOf('</style', tagEnd + 1);
+    const contentEnd = close < 0 ? html.length : close;
+    pos = close < 0 ? html.length : close + 7;
+    if (budget <= 0) {
+      rules.truncated = true;
+      break;
+    }
+    const content = html.slice(tagEnd + 1, contentEnd);
+    // Cheap pre-cap (comments/whitespace are removed below, so allow some slack) keeps the work bounded.
+    const bounded = content.length > budget * 20 ? content.slice(0, budget * 20) : content;
+    if (bounded.length < content.length) rules.truncated = true;
+    let css = stripAtRules(bounded).replace(/\s+/g, ' ');
+    if (css.length > budget) {
+      css = css.slice(0, budget);
+      rules.truncated = true;
+    }
+    budget -= css.length;
+    collectRulesFrom(css, rules);
   }
   return rules;
 }
@@ -742,12 +826,242 @@ function renderSanitized(html: string): { text: string; links: LinkInfo[]; image
   return { text: st.chunks.join(''), links: st.links, imagesRemoved: st.imagesRemoved };
 }
 
+const VOID_TAGS = new Set([
+  'area',
+  'base',
+  'br',
+  'col',
+  'embed',
+  'hr',
+  'img',
+  'input',
+  'link',
+  'meta',
+  'param',
+  'source',
+  'track',
+  'wbr',
+]);
+
+/**
+ * End index (exclusive) of the tag starting at `start` (a '<'), honouring quoted attribute values.
+ * Returns the position of a following '<' when the tag is never closed, -1 when the input ends inside it.
+ */
+function findTagEnd(s: string, start: number): number {
+  let quote = '';
+  for (let i = start + 1; i < s.length; i++) {
+    const ch = s.charAt(i);
+    if (quote) {
+      if (ch === quote) quote = '';
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '>') {
+      return i + 1;
+    } else if (ch === '<') {
+      return i;
+    }
+  }
+  return -1;
+}
+
+/**
+ * Linear scan: number of start tags and the maximum nesting depth (estimate: void elements and
+ * `/>` tags do not nest, unmatched closing tags are ignored). Stops early once a limit is exceeded.
+ */
+function measureHtml(html: string): { tags: number; depth: number; exceeds: boolean } {
+  let tags = 0;
+  let depth = 0;
+  let maxDepth = 0;
+  let pos = 0;
+  for (;;) {
+    const lt = html.indexOf('<', pos);
+    if (lt < 0) break;
+    const c = html.charCodeAt(lt + 1);
+    const isLetter = (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+    const isClose = c === 47; // '/'
+    pos = lt + 1;
+    if (!isLetter && !isClose) continue;
+    let j = lt + (isClose ? 2 : 1);
+    while (j < html.length && /[A-Za-z0-9:-]/.test(html.charAt(j))) j++;
+    const name = html.slice(lt + (isClose ? 2 : 1), j).toLowerCase();
+    if (name === '') continue;
+    if (isClose) {
+      if (depth > 0) depth--;
+      continue;
+    }
+    tags++;
+    if (VOID_TAGS.has(name)) continue;
+    const end = findTagEnd(html, lt);
+    if (end > 1 && html.charAt(end - 1) === '>' && html.charAt(end - 2) === '/') continue; // self-closing
+    depth++;
+    if (depth > maxDepth) maxDepth = depth;
+    if (tags > MAX_TAGS || maxDepth > MAX_NESTING) return { tags, depth: maxDepth, exceeds: true };
+  }
+  return { tags, depth: maxDepth, exceeds: tags > MAX_TAGS || maxDepth > MAX_NESTING };
+}
+
+const MAX_SIMPLE_LINKS = 200;
+
+/**
+ * Cheap linear renderer for pathological HTML (tens of thousands of tags, extreme nesting). It keeps the
+ * safety properties of the normal path that matter most: script/style/... content and comments are dropped
+ * (script/style count as hidden), elements hidden by attributes/inline style/`<style>` classes are skipped
+ * with their content, tags are never copied through, links show their real destination (`[link: host]`).
+ * Links are listed but not compared with their text (no mismatch analysis).
+ */
+function renderSimple(input: string, lower: string, rules: HiddenRules): SanitizeResult {
+  const st: RenderState = { chunks: [], nl: 0, links: [], imagesRemoved: 0, afterLink: false };
+  let hidden = 0;
+  let comments = 0;
+  let pre = 0;
+  let skip: { name: string; depth: number } | null = null;
+  let pos = 0;
+  const n = input.length;
+
+  while (pos < n) {
+    const lt = input.indexOf('<', pos);
+    if (lt < 0) {
+      if (!skip) addText(st, decodeBasicEntities(input.slice(pos)), pre > 0);
+      break;
+    }
+    if (lt > pos && !skip) addText(st, decodeBasicEntities(input.slice(pos, lt)), pre > 0);
+    const next = input.charAt(lt + 1);
+
+    if (input.startsWith('<!--', lt)) {
+      comments++;
+      const end = input.indexOf('-->', lt + 4);
+      pos = end < 0 ? n : end + 3;
+      continue;
+    }
+    if (next === '!' || next === '?') {
+      const end = input.indexOf('>', lt + 2);
+      pos = end < 0 ? n : end + 1;
+      continue;
+    }
+    const isClose = next === '/';
+    const nameStart = lt + (isClose ? 2 : 1);
+    if (!/[A-Za-z]/.test(input.charAt(nameStart))) {
+      if (!skip) addText(st, '<', pre > 0);
+      pos = lt + 1;
+      continue;
+    }
+    let j = nameStart;
+    while (j < n && /[A-Za-z0-9:-]/.test(input.charAt(j))) j++;
+    const name = lower.slice(nameStart, j);
+    let end = findTagEnd(input, lt);
+    if (end < 0) end = n; // unterminated tag: swallow the rest (browsers do the same)
+    const tagText = input.slice(j, Math.max(j, end - 1));
+    pos = end;
+
+    if (skip) {
+      if (name === skip.name) {
+        if (isClose) skip.depth--;
+        else if (!tagText.endsWith('/') && !VOID_TAGS.has(name)) skip.depth++;
+        if (skip.depth <= 0) skip = null;
+      } else if (!isClose && NON_TEXT_SET.has(name)) {
+        // Script/style content inside a hidden element is passed over without markup parsing.
+        const close = lower.indexOf(`</${name}`, pos);
+        pos = close < 0 ? n : close;
+      }
+      continue;
+    }
+
+    if (!isClose && NON_TEXT_SET.has(name)) {
+      if (name === 'script' || name === 'style') hidden++;
+      const close = lower.indexOf(`</${name}`, pos);
+      pos = close < 0 ? n : close;
+      continue;
+    }
+    if (isClose && NON_TEXT_SET.has(name)) continue;
+
+    const attribs = isClose ? {} : parseAttrs(tagText.length > 4000 ? tagText.slice(0, 4000) : tagText);
+    if (!isClose && !VOID_TAGS.has(name) && isHiddenElement(attribs, rules)) {
+      hidden++;
+      if (!tagText.endsWith('/')) skip = { name, depth: 1 };
+      continue;
+    }
+    if (!isClose && VOID_TAGS.has(name) && isHiddenElement(attribs, rules)) {
+      hidden++;
+      continue;
+    }
+
+    if (name === 'a') {
+      const href = attribs['href'];
+      if (!isClose && href !== undefined && href.trim() !== '' && st.links.length < MAX_SIMPLE_LINKS) {
+        const h = describeHref(href);
+        st.links.push({
+          text: '',
+          href: href.slice(0, 500),
+          hrefDomain: h.domain,
+          textDomain: null,
+          mismatch: false,
+        });
+        if (h.label) addText(st, ` [link: ${h.label}] `, false);
+      }
+      continue;
+    }
+    if (name === 'img') {
+      if (!isClose) {
+        st.imagesRemoved++;
+        const alt = (attribs['alt'] ?? '').replace(WS_RE, ' ').trim().slice(0, 200);
+        addText(st, alt ? ` [image: ${alt}] ` : ' [image] ', false);
+      }
+      continue;
+    }
+    if (name === 'br') {
+      if (!isClose) {
+        st.chunks.push('\n');
+        st.nl++;
+        st.afterLink = false;
+      }
+      continue;
+    }
+    if (name === 'pre') pre = Math.max(0, pre + (isClose ? -1 : 1));
+    if (name === 'li') {
+      ensureNl(st, 1);
+      if (!isClose) {
+        st.chunks.push('- ');
+        st.nl = 0;
+      }
+      continue;
+    }
+    if (name === 'td' || name === 'th') {
+      if (isClose) addText(st, ' ', false);
+      continue;
+    }
+    if (PARA_TAGS.has(name)) ensureNl(st, 2);
+    else if (BLOCK_TAGS.has(name) || name === 'hr') ensureNl(st, 1);
+  }
+
+  const stripped = stripInvisible(st.chunks.join(''));
+  const text = tidyLines(stripped.text, true);
+  const final = stripInvisible(text);
+  return {
+    text: final.text,
+    hiddenBlocksRemoved: hidden,
+    invisibleCharsRemoved: stripped.removed + final.removed,
+    links: st.links,
+    imagesRemoved: st.imagesRemoved,
+    commentsRemoved: comments,
+    simplifiedRender: true,
+  };
+}
+
 export function htmlToSafeText(html: string): SanitizeResult {
-  const input = html.length > MAX_HTML_CHARS ? html.slice(0, MAX_HTML_CHARS) : html;
+  const cut = html.length > MAX_HTML_CHARS;
+  const input = cut ? html.slice(0, MAX_HTML_CHARS) : html;
+  const lower = asciiLower(input);
+  const rules = collectHiddenRules(input, lower);
+  const inputTruncated = cut || rules.truncated;
+
+  // Pathological markup would make sanitize-html slow (deep nesting, huge tag counts): use the linear renderer.
+  if (measureHtml(input).exceeds) {
+    const simple = renderSimple(input, lower, rules);
+    return inputTruncated ? { ...simple, inputTruncated: true } : simple;
+  }
 
   // Comments are removed by the parser; count them first.
   const commentsRemoved = (input.match(/<!--/g) ?? []).length;
-  const rules = collectHiddenRules(input);
 
   // Positions (in the sanitize-html output buffer) of removed hidden elements. A nested hidden element is
   // removed before its hidden ancestor, so entries after the ancestor's position are folded into it.
@@ -793,6 +1107,7 @@ export function htmlToSafeText(html: string): SanitizeResult {
     links: rendered.links,
     imagesRemoved: rendered.imagesRemoved,
     commentsRemoved,
+    ...(inputTruncated ? { inputTruncated: true } : {}),
   };
 }
 
