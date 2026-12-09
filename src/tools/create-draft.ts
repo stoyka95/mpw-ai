@@ -1,11 +1,10 @@
 import { z } from 'zod';
-import { mapSpecialFolders } from '../backend/special-folders.js';
 import { buildRfc822 } from '../backend/smtp.js';
 import { MpwError } from '../errors.js';
 import { encodeMessageId } from '../ids.js';
 import { assertFolderAllowed, checkRecipients } from '../security/policy.js';
 import { toolResult } from './result.js';
-import { accountArg, accountIdOf } from './shared.js';
+import { accountArg, accountIdOf, specialFoldersOf } from './shared.js';
 import { composeFields } from './compose.js';
 import type { ToolDefinition } from './index.js';
 
@@ -28,8 +27,7 @@ export const createDraftTool: ToolDefinition = {
     checkRecipients(args.to, cc, ctx.config.limits, account.allowedRecipientDomains);
 
     const backend = await ctx.getBackend(accountId);
-    const folders = await backend.listFolders();
-    const drafts = mapSpecialFolders(folders).drafts;
+    const drafts = (await specialFoldersOf(ctx, accountId, backend)).mapping.drafts;
     if (drafts === undefined) {
       throw new MpwError('not_found', 'No Drafts folder was found in this mailbox.', {
         hint: 'Create a folder named "Drafts" (or mark one with the \\Drafts attribute) in the webmail and try again.',

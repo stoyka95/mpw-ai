@@ -23,12 +23,14 @@ Přehled i detail záznamu: `mpw-ai providers list`, `mpw-ai providers show <id>
 
 ## Hukot (`hukot`, verified: partial)
 
-- Host: `mail.hukot.net` pro IMAP i SMTP, TLS na vyhrazeném portu (implicitní TLS).
-- **Porty 993 (IMAP) a 465 (SMTP) jsou předpoklad**, ne potvrzený údaj. Skutečně přijaté porty zjistíte příkazem `mpw-ai doctor`; výsledek prosím pošlete jako PR.
-- Zdroje: tutoriály Hukotu pro Outlook 2019 (IMAP) a The Bat (IMAP), viz `providers/hukot.json`.
+- Host: `mail.hukot.net` pro IMAP i SMTP, TLS na vyhrazeném portu (implicitní TLS); alternativy STARTTLS: IMAP 143, SMTP 587.
+- **Ověřeno uživatelským testem příkazem `mpw-ai doctor` (2026-12-08):** hostitel se překládá, TCP porty 993, 143, 465 i 587 jsou otevřené, certifikát TLS na 993 je platný, přihlášení přes IMAP na 993/TLS funguje. Server podporuje MOVE, UIDPLUS a IDLE; **SPECIAL-USE nepodporuje**, speciální složky se proto hledají podle názvu (oddělovač `.`).
+- **Zatím nepotvrzeno:** přihlášení k SMTP (AUTH), proto zůstává `verified: partial`.
+- **Zdvojené složky:** některé schránky mají anglické i české složky současně (`Drafts`/`Koncepty`, `Sent`/`Odeslane`, `Trash`/`Kos`, `Spam`/`Spam.Junk E-mail`). MPW AI vybere aktivní z nich podle nejnovější zprávy; `mpw-ai doctor` ukáže volbu, důvod a všechny kandidátky. Chybnou volbu opravíte pomocí `MPW_FOLDER_DRAFTS`, `MPW_FOLDER_SENT`, `MPW_FOLDER_TRASH`, `MPW_FOLDER_JUNK`, `MPW_FOLDER_ARCHIVE` (nebo `folders.special` v konfiguraci účtu), např. `MPW_FOLDER_SENT=Odeslane`.
+- Zdroje: uživatelský test příkazem `mpw-ai doctor`; tutoriály Hukotu pro Outlook 2019 (IMAP) a The Bat (IMAP), viz `providers/hukot.json`.
 - Hostname MX záznamu u Hukotu není znám, proto **autodetekce Hukot nepozná**: nastavte `MPW_PROVIDER=hukot`.
 - Zapnutí IMAP a heslo pro aplikace: neověřeno.
-- Časté chyby: chybí `MPW_PROVIDER` (autodetekce selže); připojení na jiný port, než je předpokládaný (použijte `MPW_IMAP_PORT`, `MPW_SMTP_PORT` a dejte vědět výsledek).
+- Časté chyby: chybí `MPW_PROVIDER` (autodetekce selže); koncepty nebo odeslané končí ve „druhé“ sadě složek (připněte `MPW_FOLDER_*`); `passwordCommand` skončí chybou (spusťte ho ručně v terminálu a zkontrolujte cestu v `MPW_PASSWORD_COMMAND`).
 
 ## Wedos (`wedos`, verified: partial)
 

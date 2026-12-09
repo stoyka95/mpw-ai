@@ -1,8 +1,7 @@
 import { z } from 'zod';
-import { mapSpecialFolders } from '../backend/special-folders.js';
 import { isFolderAllowed } from '../security/policy.js';
 import { toolResult } from './result.js';
-import { accountArg, accountIdOf, headerText, signalList } from './shared.js';
+import { accountArg, accountIdOf, headerText, signalList, specialFoldersOf } from './shared.js';
 import type { ToolDefinition } from './index.js';
 
 const inputSchema = { account: accountArg };
@@ -28,7 +27,8 @@ export const listFoldersTool: ToolDefinition = {
     const backend = await ctx.getBackend(accountId);
     const all = await backend.listFolders();
     const roles = new Map<string, string>();
-    for (const [role, path] of Object.entries(mapSpecialFolders(all))) roles.set(path, role);
+    for (const [role, path] of Object.entries((await specialFoldersOf(ctx, accountId, backend)).mapping))
+      roles.set(path, role);
 
     const out: Record<string, unknown>[] = [];
     for (const f of all) {

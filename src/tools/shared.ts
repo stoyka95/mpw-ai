@@ -4,7 +4,8 @@ import type { Address, MailBackend, RawMessage } from '../backend/types.js';
 import type { ToolContext } from '../context.js';
 import { MpwError } from '../errors.js';
 import { decodeMessageId, type MessageRef } from '../ids.js';
-import { assertFolderAllowed } from '../security/policy.js';
+import { resolveSpecialFolders, type SpecialResolution } from '../backend/special-resolve.js';
+import { assertFolderAllowed, isFolderAllowed } from '../security/policy.js';
 import { registrableDomain } from '../security/assess.js';
 import { sanitizeHeaderText } from '../security/pipeline.js';
 import { stripInvisible } from '../security/sanitize.js';
@@ -162,4 +163,20 @@ export function resolveBulkRefs(ids: string[]): { accountId: string; refs: Messa
   const first = refs[0];
   if (!first) throw new MpwError('invalid_id', 'At least one message id is required.');
   return { accountId: first.account, refs: decodeRefs(ids, first.account) };
+}
+
+/**
+ * Active special folders of the account: the per-server-lifetime cache of the context when it has one, else a
+ * fresh resolution against `backend` (test stubs).
+ */
+export async function specialFoldersOf(
+  ctx: ToolContext,
+  accountId: string,
+  backend: MailBackend,
+): Promise<SpecialResolution> {
+  if (ctx.specialFolders) return ctx.specialFolders(accountId);
+  const account = ctx.account(accountId);
+  return resolveSpecialFolders(backend, await backend.listFolders(), account.folders.special ?? {}, {
+    isAllowed: (path) => isFolderAllowed(account, path),
+  });
 }

@@ -87,6 +87,12 @@ function fromEnv(env: Env, email: string): AppConfig {
   if (smtp) account['smtp'] = smtp;
   const permissions = parsePermissions(env);
   if (permissions) account['permissions'] = permissions;
+  const special: Record<string, string> = {};
+  for (const role of ['drafts', 'sent', 'trash', 'junk', 'archive']) {
+    const v = pick(env, `MPW_FOLDER_${role.toUpperCase()}`);
+    if (v !== undefined) special[role] = v;
+  }
+  if (Object.keys(special).length > 0) account['folders'] = { special };
   // No MPW_INSECURE_TLS: certificate validation can only be switched off in a config file (see schema.ts).
   const trusted = pick(env, 'MPW_TRUSTED_AUTHSERV_IDS');
   if (trusted) {

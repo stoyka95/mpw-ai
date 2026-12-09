@@ -5,11 +5,15 @@
   "match": { "domains": [], "mxPatterns": [] },
   "imap": { "host": "mail.hukot.net", "port": 993, "security": "tls" },
   "smtp": { "host": "mail.hukot.net", "port": 465, "security": "tls" },
+  "alternatives": {
+    "imap": [{ "port": 143, "security": "starttls" }],
+    "smtp": [{ "port": 587, "security": "starttls" }]
+  },
   "requirements": { "imapMustBeEnabled": "unknown", "appPassword": "unknown" },
   "supported": true,
   "notes": {
-    "en": "Host mail.hukot.net is used for both IMAP and SMTP, with TLS on a dedicated port. The ports 993 and 465 are an ASSUMPTION (\"TLS on dedicated port\" per the tutorials), not confirmed. The MX hostname is not known, so mxPatterns is empty; set provider \"hukot\" explicitly. Please verify with `mpw-ai doctor` and send a PR if you confirm or correct this.",
-    "cs": "Hostitel mail.hukot.net se používá pro IMAP i SMTP, TLS na vyhrazeném portu. Porty 993 a 465 jsou PŘEDPOKLAD (\"TLS na vyhrazeném portu\" podle tutoriálů), nejsou potvrzeny. Hostname MX záznamu není znám, proto je mxPatterns prázdné; nastavte provider \"hukot\" explicitně. Ověřte prosím pomocí `mpw-ai doctor` a pošlete PR, pokud údaje potvrdíte nebo opravíte."
+    "en": "Host mail.hukot.net is used for both IMAP and SMTP. Confirmed by a user test with `mpw-ai doctor` on 2026-12-08: the host resolves, TCP ports 993, 143, 465 and 587 are open, the TLS certificate on 993 is valid, and IMAP login on 993/TLS works. The server supports MOVE, UIDPLUS and IDLE but NOT SPECIAL-USE, so special folders are found by name (delimiter '.'). Some mailboxes contain duplicate English and Czech folders (Drafts/Koncepty, Sent/Odeslane, Trash/Kos); MPW AI picks the active one from the newest message, or pin it with MPW_FOLDER_SENT etc. NOT yet confirmed: SMTP AUTH (the SMTP login step of `mpw-ai doctor`), so verified stays \"partial\". The MX hostname is not known, so mxPatterns is empty; set provider \"hukot\" explicitly. Source: user test with mpw-ai doctor.",
+    "cs": "Hostitel mail.hukot.net se používá pro IMAP i SMTP. Potvrzeno uživatelským testem příkazem `mpw-ai doctor` dne 2026-12-08: hostitel se překládá, TCP porty 993, 143, 465 a 587 jsou otevřené, certifikát TLS na portu 993 je platný a přihlášení přes IMAP na 993/TLS funguje. Server podporuje MOVE, UIDPLUS a IDLE, ale NE SPECIAL-USE, speciální složky se proto hledají podle názvu (oddělovač '.'). Některé schránky obsahují zdvojené anglické a české složky (Drafts/Koncepty, Sent/Odeslane, Trash/Kos); MPW AI vybere aktivní podle nejnovější zprávy, nebo ji připněte přes MPW_FOLDER_SENT apod. Zatím NEPOTVRZENO: SMTP AUTH (krok přihlášení k SMTP v `mpw-ai doctor`), proto zůstává verified \"partial\". Hostname MX záznamu není znám, proto je mxPatterns prázdné; nastavte provider \"hukot\" explicitně. Zdroj: uživatelský test příkazem mpw-ai doctor."
   },
   "verified": "partial",
   "source": [

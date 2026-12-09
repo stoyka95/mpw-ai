@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { FakeBackend } from '../src/backend/fake.js';
+import { FakeBackend, type FakeFolder } from '../src/backend/fake.js';
 import type { SmtpSender } from '../src/backend/smtp.js';
 import { DEFAULT_LIMITS, type AccountConfig, type AppConfig } from '../src/config/schema.js';
 import { formatDoctor, runDoctor, type DoctorDeps, type DoctorStep } from '../src/doctor.js';
+import { PasswordError } from '../src/config/secrets.js';
 import { MpwError } from '../src/errors.js';
 import { MESSAGES } from '../src/i18n.js';
 import type { DetectDeps } from '../src/providers/detect.js';
@@ -352,5 +353,121 @@ describe('doctor i18n', () => {
     ]) {
       expect(MESSAGES.en[`doctor.${id}.skip`]).toBeTruthy();
     }
+  });
+});
+
+function msg(date: string): string {
+  return `Date: ${date}\r\nFrom: a@example.test\r\nTo: b@example.test\r\nSubject: x\r\n\r\nbody\r\n`;
+}
+function hukotFolder(path: string, dates: string[] = []): FakeFolder {
+  return {
+    path,
+    uidValidity: 1,
+    messages: dates.map((d, i) => ({ uid: i + 1, raw: msg(d), flags: ['\\Seen'] })),
+  };
+}
+function hukotBackend(): FakeBackend {
+  return new FakeBackend({
+    capabilities: ['IMAP4rev1', 'IDLE', 'MOVE', 'UIDPLUS'],
+    delimiter: '.',
+    folders: [
+      hukotFolder('INBOX'),
+      hukotFolder('Sent', ['Mon, 01 Jun 2026 10:00:00 +0000']),
+      hukotFolder('Drafts'),
+      hukotFolder('Archive'),
+      hukotFolder('Spam'),
+      hukotFolder('Trash'),
+      hukotFolder('Koncepty', ['Tue, 01 Sep 2026 10:00:00 +0000']),
+      hukotFolder('Kos', ['Mon, 01 Jun 2026 10:00:00 +0000']),
+      hukotFolder('Odeslane', ['Tue, 01 Dec 2026 10:00:00 +0000', 'Wed, 02 Dec 2026 10:00:00 +0000']),
+      hukotFolder('Odeslane.Sent', ['Tue, 01 Dec 2026 10:00:00 +0000']),
+    ],
+  });
+}
+
+describe('doctor: duplicate special folders', () => {
+  it('prints chosen folder, reason, candidates with count and newest date, and the override hint (status ok)', async () => {
+    const steps = await runDoctor(
+      { lang: 'en', env: {} },
+      baseDeps(account(), { backendFactory: () => hukotBackend() }),
+    );
+    const f = byId(steps, 'folders');
+    expect(f.status).toBe('ok');
+    const detail = f.detail ?? '';
+    expect(detail).toContain('sent=Odeslane (newest message)');
+    expect(detail).toContain('trash=Kos (most messages)');
+    expect(detail).toContain('drafts=Koncepty');
+    expect(detail).toContain('archive=Archive (only candidate)');
+    expect(detail).toContain(
+      'sent: using "Odeslane", candidates: Sent (1 messages, newest 2026-06-01 10:00); Odeslane (2 messages, newest 2026-12-02 10:00)',
+    );
+    expect(f.hint).toContain('MPW_FOLDER_');
+    expect(f.hint).toContain('folders.special.');
+    const text = formatDoctor(steps, 'en');
+    expect(text).toContain('\n    sent: using');
+  });
+
+  it('Czech output and a configured override (no hint for a pinned role)', async () => {
+    const steps = await runDoctor(
+      { lang: 'cs', env: {} },
+      baseDeps(
+        account({
+          folders: { allow: ['*'], deny: [], special: { sent: 'Sent', trash: 'Trash', drafts: 'Drafts' } },
+        }),
+        {
+          backendFactory: () => hukotBackend(),
+        },
+      ),
+    );
+    const f = byId(steps, 'folders');
+    expect(f.detail).toContain('sent=Sent (nastaveno ručně)');
+    expect(f.detail).toContain('nejnovější');
+    expect(f.hint ?? '').not.toContain('sent');
+  });
+
+  it('a configured folder that does not exist fails the folders step with the config hint', async () => {
+    const steps = await runDoctor(
+      { lang: 'en', env: {} },
+      baseDeps(account({ folders: { allow: ['*'], deny: [], special: { sent: 'Nope' } } }), {
+        backendFactory: () => hukotBackend(),
+      }),
+    );
+    const f = byId(steps, 'folders');
+    expect(f.status).toBe('fail');
+    expect(f.detail).toContain('"Nope"');
+    expect(f.hint).toContain('MPW_FOLDER_SENT');
+  });
+});
+
+describe('doctor: password failure', () => {
+  const failing = (): FakeBackend => {
+    const b = fakeBackend();
+    b.capabilities = async () => {
+      throw new PasswordError('config', 'auth.passwordCommand "pass" failed with exit code 1.', {
+        hint: 'Run the command manually in a terminal to see its error output.',
+      });
+    };
+    return b;
+  };
+
+  it('shows a dedicated hint (cs + en), not the generic "run mpw-ai init" config hint', async () => {
+    for (const lang of ['en', 'cs'] as const) {
+      const steps = await runDoctor({ lang, env: {} }, baseDeps(account(), { backendFactory: failing }));
+      const login = byId(steps, 'imap_login');
+      expect(login.status).toBe('fail');
+      expect(login.hint).toContain('MPW_PASSWORD_COMMAND');
+      expect(login.hint).not.toMatch(/mpw-ai init/);
+      expect(login.hint).toMatch(lang === 'en' ? /manually in a terminal/ : /ručně v terminálu/);
+      expect(login.detail).not.toContain('not-a-real-password');
+    }
+  });
+
+  it('a plain config error elsewhere keeps the generic hint', async () => {
+    const b = fakeBackend();
+    b.capabilities = async () => {
+      throw new MpwError('config', 'bad');
+    };
+    const steps = await runDoctor({ lang: 'en', env: {} }, baseDeps(account(), { backendFactory: () => b }));
+    expect(byId(steps, 'imap_login').hint).toMatch(/mpw-ai init/);
   });
 });

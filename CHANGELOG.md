@@ -4,6 +4,12 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- Active special folder detection for mailboxes with duplicates (Hukot: `Drafts`/`Koncepty`, `Sent`/`Odeslane`, `Trash`/`Kos`): override > SPECIAL-USE > only candidate > newest message > more messages > name; cached per account. Overrides via `folders.special` / `MPW_FOLDER_DRAFTS|SENT|TRASH|JUNK|ARCHIVE`.
+- `doctor` shows the chosen folder, the reason and all candidates (message count, newest date) with an override hint; a failing password command now gets its own hint instead of the generic config hint.
+- Hukot provider record updated from a real user test (IMAP login works, no SPECIAL-USE, STARTTLS alternatives).
+
 ### Security
 
 - `outbox approve` works only for a human at an interactive terminal (answer read from `/dev/tty`, piped input refused with exit 2); exclusive per-entry lock against double sending; recipients and `From` re-validated at approval; the approval view shows every invisible character and a summary next to the prompt.

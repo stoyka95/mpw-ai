@@ -129,23 +129,23 @@ Hromadné operace zpracují nejvýše 50 zpráv najednou.
 
 Registr je v adresáři [providers/](providers/), jeden soubor JSON na poskytovatele. Sloupec `verified` říká, jak spolehlivé údaje jsou: `yes` = ověřeno z oficiálního zdroje, `partial` = částečně nebo ze zdroje třetí strany, `no` = neověřeno. Přehled příkazem `mpw-ai providers list`, detail příkazem `mpw-ai providers show hukot --lang cs`.
 
-| ID         | Poskytovatel          | IMAP                              | SMTP                              | verified  |
-| ---------- | --------------------- | --------------------------------- | --------------------------------- | --------- |
-| `forpsi`   | Forpsi                | `imap.forpsi.com`:993 (TLS)       | `smtp.forpsi.com`:465 (TLS)       | `yes`     |
-| `hukot`    | Hukot                 | `mail.hukot.net`:993 (předpoklad) | `mail.hukot.net`:465 (předpoklad) | `partial` |
-| `seznam`   | Seznam                | `imap.seznam.cz`:993 (TLS)        | `smtp.seznam.cz`:465 (TLS)        | `partial` |
-| `centrum`  | Centrum, Atlas, Volný | `imap.centrum.cz`:993 (TLS)       | `smtp.centrum.cz`:465 (TLS)       | `partial` |
-| `wedos`    | Wedos                 | host je pro každou službu jiný    | host je pro každou službu jiný    | `partial` |
-| `active24` | Active24              | neznámý, sondovat                 | neznámý, sondovat                 | `no`      |
-| `gmail`    | Gmail                 | `imap.gmail.com`:993 (TLS)        | `smtp.gmail.com`:465 (TLS)        | `partial` |
-| `icloud`   | iCloud Mail           | `imap.mail.me.com`:993 (TLS)      | `smtp.mail.me.com`:587 (STARTTLS) | `partial` |
-| `outlook`  | Outlook.com           | v MVP nepodporováno               | v MVP nepodporováno               | `no`      |
+| ID         | Poskytovatel          | IMAP                                  | SMTP                                              | verified  |
+| ---------- | --------------------- | ------------------------------------- | ------------------------------------------------- | --------- |
+| `forpsi`   | Forpsi                | `imap.forpsi.com`:993 (TLS)           | `smtp.forpsi.com`:465 (TLS)                       | `yes`     |
+| `hukot`    | Hukot                 | `mail.hukot.net`:993 (ověřeno testem) | `mail.hukot.net`:465 (přihlášení zatím neověřeno) | `partial` |
+| `seznam`   | Seznam                | `imap.seznam.cz`:993 (TLS)            | `smtp.seznam.cz`:465 (TLS)                        | `partial` |
+| `centrum`  | Centrum, Atlas, Volný | `imap.centrum.cz`:993 (TLS)           | `smtp.centrum.cz`:465 (TLS)                       | `partial` |
+| `wedos`    | Wedos                 | host je pro každou službu jiný        | host je pro každou službu jiný                    | `partial` |
+| `active24` | Active24              | neznámý, sondovat                     | neznámý, sondovat                                 | `no`      |
+| `gmail`    | Gmail                 | `imap.gmail.com`:993 (TLS)            | `smtp.gmail.com`:465 (TLS)                        | `partial` |
+| `icloud`   | iCloud Mail           | `imap.mail.me.com`:993 (TLS)          | `smtp.mail.me.com`:587 (STARTTLS)                 | `partial` |
+| `outlook`  | Outlook.com           | v MVP nepodporováno                   | v MVP nepodporováno                               | `no`      |
 
 Podrobné návody a to, co je neověřeno: [docs/providers.cs.md](docs/providers.cs.md). U poskytovatelů, kteří nemají v registru domény ani vzory MX (Hukot, Forpsi, Wedos), nastavte `MPW_PROVIDER` výslovně.
 
 ### Příklad: Hukot
 
-Porty 993 a 465 jsou u Hukotu zatím **předpoklad** (tutoriály uvádějí jen „TLS na vyhrazeném portu“). Ověřte je příkazem `doctor` a výsledek pošlete jako PR.
+Uživatelský test (`mpw-ai doctor`, 2026-12-08) potvrdil: `mail.hukot.net` se překládá, porty 993/143/465/587 jsou otevřené, certifikát na 993 je platný a přihlášení přes IMAP (993/TLS) funguje. Přihlášení k SMTP zatím potvrzeno není, proto zůstává `partial`. Server nenabízí SPECIAL-USE a některé schránky mají zdvojené složky (Drafts/Koncepty, Sent/Odeslane, Trash/Kos), viz „Zdvojené speciální složky“.
 
 ```bash
 export MPW_EMAIL=vy@mojedomena.cz
@@ -179,17 +179,18 @@ export MPW_IMAP_HOST=imap.mojedomena.cz   # nebo wesX.imap.wedos.net
 
 ### Jedna schránka (proměnné prostředí)
 
-| Proměnná                                                           | Význam                                                       |
-| ------------------------------------------------------------------ | ------------------------------------------------------------ |
-| `MPW_EMAIL`                                                        | adresa schránky                                              |
-| `MPW_USERNAME`                                                     | přihlašovací jméno, pokud se liší od adresy                  |
-| `MPW_PASSWORD` nebo `MPW_PASSWORD_COMMAND`                         | heslo, nebo příkaz, jehož výstup je heslo                    |
-| `MPW_PROVIDER`                                                     | ID poskytovatele (např. `hukot`); jinak autodetekce          |
-| `MPW_TRUSTED_AUTHSERV_IDS`                                         | Další důvěryhodná `authserv-id`, oddělená čárkou             |
-| `MPW_IMAP_HOST`, `MPW_IMAP_PORT`, `MPW_SMTP_HOST`, `MPW_SMTP_PORT` | ruční přepsání                                               |
-| `MPW_PERMISSIONS`                                                  | `read` (výchozí), `draft`, `organize`, `trash`, `send`       |
-| `MPW_LANG`                                                         | `cs` nebo `en` (jazyk hlášek v terminálu)                    |
-| `MPW_CONFIG`, `MPW_STATE_DIR`, `MPW_LOG_LEVEL`                     | cesta k souboru s nastavením, adresář stavu, úroveň logování |
+| Proměnná                                                           | Význam                                                          |
+| ------------------------------------------------------------------ | --------------------------------------------------------------- |
+| `MPW_EMAIL`                                                        | adresa schránky                                                 |
+| `MPW_USERNAME`                                                     | přihlašovací jméno, pokud se liší od adresy                     |
+| `MPW_PASSWORD` nebo `MPW_PASSWORD_COMMAND`                         | heslo, nebo příkaz, jehož výstup je heslo                       |
+| `MPW_PROVIDER`                                                     | ID poskytovatele (např. `hukot`); jinak autodetekce             |
+| `MPW_TRUSTED_AUTHSERV_IDS`                                         | Další důvěryhodná `authserv-id`, oddělená čárkou                |
+| `MPW_FOLDER_DRAFTS`, `_SENT`, `_TRASH`, `_JUNK`, `_ARCHIVE`        | ruční určení speciální složky (viz „Zdvojené speciální složky“) |
+| `MPW_IMAP_HOST`, `MPW_IMAP_PORT`, `MPW_SMTP_HOST`, `MPW_SMTP_PORT` | ruční přepsání                                                  |
+| `MPW_PERMISSIONS`                                                  | `read` (výchozí), `draft`, `organize`, `trash`, `send`          |
+| `MPW_LANG`                                                         | `cs` nebo `en` (jazyk hlášek v terminálu)                       |
+| `MPW_CONFIG`, `MPW_STATE_DIR`, `MPW_LOG_LEVEL`                     | cesta k souboru s nastavením, adresář stavu, úroveň logování    |
 
 ### Více účtů (soubor)
 
@@ -211,6 +212,10 @@ Soubor `~/.config/mpw-ai/config.json` (Linux, macOS), `%APPDATA%\mpw-ai\config.j
 ```
 
 `auth` je buď `passwordEnv` (název proměnné s heslem), nebo `passwordCommand`. Neplatné nebo neznámé klíče skončí srozumitelnou chybou s cestou k problémovému poli. Vypnutí ověření certifikátu (`insecureTls`) je možné jen výslovně pro konkrétní účet, jen s explicitním `imap.host` (a `smtp.host`, má-li účet oprávnění `send`), a při každém spuštění se zapíše varování. Proměnná prostředí, která by ověření TLS vypnula, neexistuje; self-signed servery vyžadují konfigurační soubor.
+
+### Zdvojené speciální složky
+
+Některé schránky mají dvě sady speciálních složek (např. Hukot: `Drafts`/`Koncepty`, `Sent`/`Odeslane`, `Trash`/`Kos`) a nenabízejí atributy SPECIAL-USE, takže podle názvu nepoznáte, kterou používá webmail. MPW AI vybere aktivní složku pro každou roli v tomto pořadí: ruční určení (`folders.special` v konfiguraci účtu, nebo `MPW_FOLDER_DRAFTS`, `MPW_FOLDER_SENT`, `MPW_FOLDER_TRASH`, `MPW_FOLDER_JUNK`, `MPW_FOLDER_ARCHIVE`), příznak SPECIAL-USE, jediná kandidátka, jinak mezi složkami nejvyšší úrovně ta, jejíž nejnovější zpráva (nejvyšší UID, jen čtení, nic se neoznačí jako přečtené) je nejčerstvější, potom ta s více zprávami, nakonec název. Prázdné složky prohrávají s neprázdnými. Výsledek se drží v paměti po dobu běhu serveru. `mpw-ai doctor` vypíše zvolenou složku, důvod a všechny kandidátky s počtem zpráv a datem nejnovější; je-li volba špatná, připněte ji, např. `MPW_FOLDER_SENT=Odeslane`. Přesun do kterékoli kandidátky na Koš/Spam vyžaduje oprávnění `trash`, nejen do zvolené. Ručně určená složka musí existovat a musí projít pravidly `folders.allow`/`folders.deny`.
 
 ## Bezpečnostní model
 
@@ -260,7 +265,7 @@ Příkaz projde krok za krokem: načtení konfigurace, určení poskytovatele (�
 - Odesílají se jen čisté textové zprávy, bez HTML a bez příloh.
 - Přílohy se čtou jen textové (do 256 KB); PDF a DOCX ne. Na disk se nic nezapisuje.
 - Hledání s diakritikou: pokud server nepodporuje UTF-8 SEARCH, filtrují se obálky zpráv na straně klienta (nejnovějších 500, jen předmět a adresy, ne tělo).
-- Poskytovatelé s `verified` jiným než `yes` mohou mít chybné údaje; porty Hukotu jsou zatím předpoklad.
+- Poskytovatelé s `verified` jiným než `yes` mohou mít chybné údaje; SMTP přihlášení u Hukotu zatím není potvrzeno.
 
 ## Podobné projekty
 

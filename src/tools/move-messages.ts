@@ -1,24 +1,25 @@
 import { z } from 'zod';
-import { mapSpecialFolders, specialRoleByName } from '../backend/special-folders.js';
+import { specialRoleByName } from '../backend/special-folders.js';
 import { MpwError } from '../errors.js';
 import { assertFolderAllowed, hasPermission } from '../security/policy.js';
 import { toolResult } from './result.js';
-import { messageIdsArg, prepareGroups, resolveBulkRefs } from './shared.js';
+import { messageIdsArg, prepareGroups, resolveBulkRefs, specialFoldersOf } from './shared.js';
 import type { ToolDefinition } from './index.js';
 
 function isTrashLike(
   dest: string,
-  special: ReturnType<typeof mapSpecialFolders>,
+  /** EVERY trash/junk candidate (and override) of the mailbox, not just the chosen one. */
+  special: { trash: string[]; junk: string[] },
   folders: { path: string; delimiter: string }[],
 ): boolean {
   const d = dest.toLowerCase();
   for (const role of ['trash', 'junk'] as const) {
-    const path = special[role];
-    if (path === undefined) continue;
-    const p = path.toLowerCase();
-    if (d === p) return true;
-    const delimiters = new Set(['/', '.', ...folders.map((f) => f.delimiter).filter(Boolean)]);
-    for (const delim of delimiters) if (d.startsWith(`${p}${delim.toLowerCase()}`)) return true;
+    for (const path of special[role]) {
+      const p = path.toLowerCase();
+      if (d === p) return true;
+      const delimiters = new Set(['/', '.', ...folders.map((f) => f.delimiter).filter(Boolean)]);
+      for (const delim of delimiters) if (d.startsWith(`${p}${delim.toLowerCase()}`)) return true;
+    }
   }
   const delimiter = folders.find((f) => f.path.toLowerCase() === d)?.delimiter;
   const role =
@@ -52,8 +53,8 @@ export const moveMessagesTool: ToolDefinition = {
     // (not just "organize"): the special folders themselves, anything below Trash, and any folder that is
     // named like Trash/Junk (also without a SPECIAL-USE attribute).
     const folders = await backend.listFolders();
-    const special = mapSpecialFolders(folders);
-    if (isTrashLike(args.toFolder, special, folders) && !hasPermission(account, 'trash')) {
+    const { allCandidates } = await specialFoldersOf(ctx, accountId, backend);
+    if (isTrashLike(args.toFolder, allCandidates, folders) && !hasPermission(account, 'trash')) {
       throw new MpwError(
         'permission_denied',
         `Account "${accountId}" does not have the "trash" permission, which is needed to move messages to the Trash or Junk folder.`,

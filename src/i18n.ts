@@ -162,6 +162,20 @@ const en: Messages = {
   'doctor.folders.hint':
     'Special folders not found: {missing}. Moving to trash and saving drafts will not work until the folders exist.',
   'doctor.folders.skip': 'Folders skipped',
+  'doctor.folders.override_fail': 'A configured special folder does not exist',
+  'doctor.folders.reason.override': 'configured',
+  'doctor.folders.reason.special-use': 'SPECIAL-USE flag',
+  'doctor.folders.reason.only-candidate': 'only candidate',
+  'doctor.folders.reason.most-recent': 'newest message',
+  'doctor.folders.reason.most-messages': 'most messages',
+  'doctor.folders.reason.name': 'by name',
+  'doctor.folders.candidate': '{path} ({count} messages)',
+  'doctor.folders.candidate_dated': '{path} ({count} messages, newest {newest})',
+  'doctor.folders.candidates': '{role}: using "{chosen}", candidates: {list}',
+  'doctor.folders.hint_multi':
+    'Several folders qualify for: {roles}. If the choice is wrong, pin it with {example} or the config key {key}.',
+  'doctor.password.failed':
+    'The password could not be obtained. If you use a password command, run it manually in a terminal to see its error and check the path in MPW_PASSWORD_COMMAND (or auth.passwordCommand); otherwise check that the password environment variable is set.',
   'doctor.smtp.ok': 'SMTP: {host}:{port} accepts the login (nothing was sent)',
   'doctor.smtp.fail': 'SMTP login failed',
   'doctor.smtp.none': 'SMTP: not configured (the account has no send permission)',
@@ -314,6 +328,20 @@ const cs: Messages = {
   'doctor.folders.hint':
     'Nenalezené speciální složky: {missing}. Přesun do koše a ukládání konceptů nebude fungovat, dokud složky neexistují.',
   'doctor.folders.skip': 'Složky přeskočeny',
+  'doctor.folders.override_fail': 'Nastavená speciální složka neexistuje',
+  'doctor.folders.reason.override': 'nastaveno ručně',
+  'doctor.folders.reason.special-use': 'příznak SPECIAL-USE',
+  'doctor.folders.reason.only-candidate': 'jediná kandidátka',
+  'doctor.folders.reason.most-recent': 'nejnovější zpráva',
+  'doctor.folders.reason.most-messages': 'nejvíc zpráv',
+  'doctor.folders.reason.name': 'podle názvu',
+  'doctor.folders.candidate': '{path} ({count} zpráv)',
+  'doctor.folders.candidate_dated': '{path} ({count} zpráv, nejnovější {newest})',
+  'doctor.folders.candidates': '{role}: použita „{chosen}“, kandidátky: {list}',
+  'doctor.folders.hint_multi':
+    'Více složek se hodí pro: {roles}. Pokud je volba špatná, připněte ji přes {example} nebo klíč konfigurace {key}.',
+  'doctor.password.failed':
+    'Heslo se nepodařilo získat. Pokud používáte příkaz pro heslo, spusťte ho ručně v terminálu a uvidíte jeho chybu; zkontrolujte cestu v MPW_PASSWORD_COMMAND (nebo auth.passwordCommand). Jinak ověřte, že je nastavena proměnná prostředí s heslem.',
   'doctor.smtp.ok': 'SMTP: {host}:{port} přijalo přihlášení (nic se neodeslalo)',
   'doctor.smtp.fail': 'Přihlášení přes SMTP se nezdařilo',
   'doctor.smtp.none': 'SMTP: není nastaveno (účet nemá právo odesílat)',

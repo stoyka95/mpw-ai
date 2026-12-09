@@ -187,3 +187,26 @@ describe('trustedAuthservIds', () => {
     expect(issues(acc('example.test'))).toHaveLength(1);
   });
 });
+
+describe('folders.special overrides', () => {
+  const withSpecial = (special: unknown): unknown => ({
+    accounts: {
+      work: { email: 'user@example.test', auth: { passwordEnv: 'X' }, folders: { special } },
+    },
+  });
+
+  it('accepts explicit special folder paths and keeps allow/deny defaults', () => {
+    const acc = configFileSchema.parse(withSpecial({ sent: 'Odeslane', trash: ' Kos ' })).accounts['work']!;
+    expect(acc.folders.special).toEqual({ sent: 'Odeslane', trash: 'Kos' });
+    expect(acc.folders.allow).toEqual(['*']);
+  });
+
+  it('is strict: unknown roles and empty paths are rejected', () => {
+    expect(issues(withSpecial({ outbox: 'X' })).length).toBeGreaterThan(0);
+    expect(issues(withSpecial({ sent: '' })).length).toBeGreaterThan(0);
+  });
+
+  it('absent by default', () => {
+    expect(configFileSchema.parse(minimal).accounts['work']?.folders.special).toBeUndefined();
+  });
+});

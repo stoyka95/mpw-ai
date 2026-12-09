@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { mapSpecialFolders, normalizeFolderName } from '../../src/backend/special-folders.js';
+import {
+  findSpecialCandidates,
+  mapSpecialFolders,
+  normalizeFolderName,
+} from '../../src/backend/special-folders.js';
 import type { FolderInfo } from '../../src/backend/types.js';
 
 function f(path: string, delimiter = '/', extra: Partial<FolderInfo> = {}): FolderInfo {
@@ -150,5 +154,68 @@ describe('mapSpecialFolders', () => {
   it('returns an empty map when nothing matches', () => {
     expect(mapSpecialFolders([f('INBOX'), f('Projects')])).toEqual({});
     expect(mapSpecialFolders([])).toEqual({});
+  });
+});
+
+describe('findSpecialCandidates (real Hukot folder list)', () => {
+  const hukot = [
+    'INBOX',
+    'Sent',
+    'Drafts',
+    'Archive',
+    'Spam',
+    'Trash',
+    'Koncepty',
+    'Koncepty.Drafts',
+    'Kos',
+    'Odeslane',
+    'Odeslane.Odeslané položky',
+    'Odeslane.Sent',
+    'Odeslane.Sent Items',
+    'Spam.Junk E-mail',
+    'Subscription Summary',
+  ].map((p) => f(p, '.'));
+
+  it('lists top-level duplicates before nested ones; Odeslane.Sent never beats Sent/Odeslane', () => {
+    const c = findSpecialCandidates(hukot);
+    expect(c.sent.slice(0, 2)).toEqual(['Sent', 'Odeslane']);
+    expect(c.sent.indexOf('Odeslane.Sent')).toBeGreaterThan(c.sent.indexOf('Odeslane'));
+    expect(c.sent).toEqual(
+      expect.arrayContaining(['Odeslane.Sent', 'Odeslane.Sent Items', 'Odeslane.Odeslané položky']),
+    );
+    expect(c.drafts).toEqual(['Drafts', 'Koncepty', 'Koncepty.Drafts']);
+  });
+
+  it("'Kos' matches trash (no diacritics), Spam/Junk E-mail match junk, INBOX/unrelated folders match nothing", () => {
+    const c = findSpecialCandidates(hukot);
+    expect(c.trash).toEqual(['Trash', 'Kos']);
+    expect(c.junk).toEqual(['Spam', 'Spam.Junk E-mail']);
+    expect(c.archive).toEqual(['Archive']);
+    const all = Object.values(c).flat();
+    expect(all).not.toContain('INBOX');
+    expect(all).not.toContain('Subscription Summary');
+  });
+
+  it('mapSpecialFolders stays name-based and picks the first top-level candidate', () => {
+    expect(mapSpecialFolders(hukot)).toMatchObject({
+      drafts: 'Drafts',
+      sent: 'Sent',
+      trash: 'Trash',
+      junk: 'Spam',
+      archive: 'Archive',
+    });
+  });
+
+  it('puts SPECIAL-USE flagged folders first and excludes \\Noselect and folders claimed by another role', () => {
+    const c = findSpecialCandidates([
+      f('Sent'),
+      f('Mail/Outgoing', '/', { specialUse: '\\Sent', flags: ['\\Sent'] }),
+      f('Trash', '/', { flags: ['\\Noselect'] }),
+      f('Koš'),
+      f('Archive', '/', { specialUse: '\\Trash' }),
+    ]);
+    expect(c.sent).toEqual(['Mail/Outgoing', 'Sent']);
+    expect(c.trash).toEqual(['Archive', 'Koš']);
+    expect(c.archive).toEqual([]);
   });
 });

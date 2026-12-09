@@ -1,10 +1,9 @@
 import { z } from 'zod';
 import { classifyError } from '../errors.js';
 import { t } from '../i18n.js';
-import { mapSpecialFolders } from '../backend/special-folders.js';
 import { isFolderAllowed } from '../security/policy.js';
 import { toolResult } from './result.js';
-import { accountArg, accountIdOf } from './shared.js';
+import { accountArg, accountIdOf, specialFoldersOf } from './shared.js';
 import type { ToolDefinition } from './index.js';
 
 const inputSchema = { account: accountArg };
@@ -32,7 +31,7 @@ export const accountStatusTool: ToolDefinition = {
     try {
       const backend = await ctx.getBackend(accountId);
       const [capabilities, folders] = await Promise.all([backend.capabilities(), backend.listFolders()]);
-      const special = mapSpecialFolders(folders);
+      const special = (await specialFoldersOf(ctx, accountId, backend)).mapping;
       const visibleSpecial = Object.fromEntries(
         Object.entries(special).filter(([, path]) => isFolderAllowed(account, path)),
       );

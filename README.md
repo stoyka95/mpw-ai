@@ -135,7 +135,7 @@ Generated from `providers/*.json` (also: `mpw-ai providers list`, `mpw-ai provid
 | `centrum`  | Centrum               | CZ      | partial  | yes       | imap.centrum.cz:993, smtp.centrum.cz:465 (also atlas.cz, volny.cz)      |
 | `forpsi`   | Forpsi                | CZ, SK  | yes      | yes       | imap.forpsi.com:993, smtp.forpsi.com:465                                |
 | `gmail`    | Gmail                 |         | partial  | yes       | App password or OAuth required; unverified, and OAuth is not supported. |
-| `hukot`    | Hukot                 | CZ      | partial  | yes       | mail.hukot.net, ports 993/465 are an assumption.                        |
+| `hukot`    | Hukot                 | CZ      | partial  | yes       | mail.hukot.net; IMAP 993 tested, SMTP login not yet confirmed.          |
 | `icloud`   | iCloud Mail           |         | partial  | yes       | imap.mail.me.com:993, smtp.mail.me.com:587                              |
 | `outlook`  | Outlook.com / Hotmail |         | no       | no        | Requires OAuth, which MPW AI does not support.                          |
 | `seznam`   | Seznam                | CZ      | partial  | yes       | imap.seznam.cz:993, smtp.seznam.cz:465                                  |
@@ -162,6 +162,11 @@ Autodetection is a convenience, not a trust anchor. Hosts found through DNS, aut
 | `MPW_CONFIG`                                                       | Path to the config file (file mode).                                     |
 | `MPW_STATE_DIR`                                                    | Where the outbox and audit log live.                                     |
 | `MPW_TRUSTED_AUTHSERV_IDS`                                         | Extra trusted `Authentication-Results` server ids, comma separated.      |
+| `MPW_FOLDER_DRAFTS`, `_SENT`, `_TRASH`, `_JUNK`, `_ARCHIVE`        | Pin a special folder (see "Duplicate special folders").                  |
+
+### Duplicate special folders
+
+Some mailboxes have two sets of special folders (for example Hukot: `Drafts`/`Koncepty`, `Sent`/`Odeslane`, `Trash`/`Kos`) and no SPECIAL-USE attributes, so the name alone does not tell which one the webmail uses. MPW AI picks the active folder per role in this order: your override (`folders.special` / `MPW_FOLDER_*`), the SPECIAL-USE flag, a single candidate, otherwise among the top-level candidates the one whose newest message (highest UID, read-only, never marks anything as read) is most recent, then the one with more messages, then the name. Empty folders lose against non-empty ones. The result is cached while the server runs. `mpw-ai doctor` prints the chosen folder, the reason and every candidate with message count and newest date; if the choice is wrong, pin it, for example `MPW_FOLDER_SENT=Odeslane`. Moving mail into any Trash/Junk candidate needs the `trash` permission, not only into the chosen one.
 
 ### File mode (several accounts)
 
@@ -186,6 +191,7 @@ Default path: `~/.config/mpw-ai/config.json` (respects `XDG_CONFIG_HOME`), `%APP
 - Optional per account: `username`, `imap`/`smtp` overrides, `folders.allow`/`folders.deny`, `allowedRecipientDomains`, `trustedAuthservIds` (see below).
 - Limits: `searchMax`, `bodyMaxChars` (hard cap for message bodies), `sendPerHour`, `maxRecipients`, `toolCallsPerMinute`.
 - Warning: `"insecureTls": true` turns off certificate validation for that account and makes man-in-the-middle attacks possible. It is off by default and logs a warning at every start. The config is rejected unless `imap.host` is set explicitly (and `smtp.host` when the account has the `send` permission), so certificate validation can never be switched off for an auto-detected host. There is no environment variable that disables TLS validation; self-signed servers need a config file. If `doctor` reports a certificate name mismatch, prefer the provider's canonical hostname.
+- `folders.special` (optional, per account: `drafts`, `sent`, `trash`, `junk`, `archive`, or env `MPW_FOLDER_DRAFTS` etc.): pins the real folder path for a role. The folder must exist, otherwise the config is rejected at use time, and it still has to pass `folders.allow`/`folders.deny`. See "Duplicate special folders".
 - `trustedAuthservIds` (optional list per account, or env `MPW_TRUSTED_AUTHSERV_IDS`, comma separated): see "Security model". Example for Gmail: `"trustedAuthservIds": ["google.com"]`. Unverified: Gmail's `Authentication-Results` id is commonly `mx.google.com`, so check a real message header and adjust.
 
 ## Security model

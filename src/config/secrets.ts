@@ -151,8 +151,32 @@ export function runCommand(
   });
 }
 
+/**
+ * The password could not be obtained (env variable missing, `passwordCommand` failed, empty output). Same
+ * category/message/hint as the underlying error; the class only lets callers (doctor) tell it apart from a
+ * bad configuration file. Never carries the password or the command's output.
+ */
+export class PasswordError extends MpwError {}
+
 /** Resolves the account password from env or from an external command. Never logged, never stored. */
 export async function getPassword(
+  account: AccountConfig,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<string> {
+  try {
+    return await resolvePassword(account, env);
+  } catch (err) {
+    if (err instanceof MpwError && !(err instanceof PasswordError)) {
+      throw new PasswordError(err.category, err.message, {
+        ...(err.hint !== undefined ? { hint: err.hint } : {}),
+        cause: err,
+      });
+    }
+    throw err;
+  }
+}
+
+async function resolvePassword(
   account: AccountConfig,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<string> {

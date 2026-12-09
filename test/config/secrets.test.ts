@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { getPassword, passwordCommandEnv, runCommand, tokenizeCommand } from '../../src/config/secrets.js';
+import {
+  PasswordError,
+  getPassword,
+  passwordCommandEnv,
+  runCommand,
+  tokenizeCommand,
+} from '../../src/config/secrets.js';
 import type { AccountConfig, AuthConfig } from '../../src/config/schema.js';
 import { MpwError } from '../../src/errors.js';
 
@@ -206,5 +212,25 @@ describe('passwordCommandEnv', () => {
       XDG_RUNTIME_DIR: '/run/user/1000',
     });
     expect('DISPLAY' in env).toBe(false);
+  });
+});
+
+describe('PasswordError', () => {
+  it('every failure to obtain the password is a PasswordError (same category), without secrets', async () => {
+    const missing = await failure(getPassword(account({ passwordEnv: 'MPW_NOPE' }), {}));
+    expect(missing).toBeInstanceOf(PasswordError);
+    expect(missing.category).toBe('config');
+    const failed = await failure(
+      getPassword(
+        account({ passwordCommand: node(`process.stdout.write('${SECRET}'); process.exit(3)`) }),
+        {},
+      ),
+    );
+    expect(failed).toBeInstanceOf(PasswordError);
+    expect(failed.message).not.toContain(SECRET);
+    const absent = await failure(
+      getPassword(account({ passwordCommand: ['/nonexistent/mpw-test-cmd'] }), process.env),
+    );
+    expect(absent).toBeInstanceOf(PasswordError);
   });
 });

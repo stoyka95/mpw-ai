@@ -3,10 +3,12 @@ import net from 'node:net';
 import tls from 'node:tls';
 import { loadConfig as realLoadConfig } from './config/loader.js';
 import type { AccountConfig, AppConfig, Endpoint } from './config/schema.js';
-import { getPassword as realGetPassword } from './config/secrets.js';
+import { PasswordError, getPassword as realGetPassword } from './config/secrets.js';
 import { ImapBackend } from './backend/imap.js';
 import { createSmtpSender, type SmtpSender } from './backend/smtp.js';
-import { mapSpecialFolders } from './backend/special-folders.js';
+import { SPECIAL_ROLES, type SpecialRole } from './backend/special-folders.js';
+import { resolveSpecialFolders, type SpecialDetail } from './backend/special-resolve.js';
+import { isFolderAllowed } from './security/policy.js';
 import type { MailBackend } from './backend/types.js';
 import { MpwError, classifyError } from './errors.js';
 import { t, type Lang } from './i18n.js';
@@ -170,6 +172,8 @@ function errorText(err: unknown): string {
 
 /** Explanation for a classified error: the category hint, plus a hint the error itself carries. */
 function categoryHint(err: MpwError, lang: Lang): string {
+  // The password could not be obtained: not a problem of the config file, so do not send the user to `init`.
+  if (err instanceof PasswordError) return t('doctor.password.failed', lang);
   const base = t(`error.${err.category}`, lang);
   return err.hint && err.category === 'config' ? `${base} ${err.hint}` : base;
 }
@@ -459,24 +463,9 @@ export async function runDoctor(
           detail: `${present.map((c) => `+${c}`).join(' ')} ${missing.map((c) => `-${c}`).join(' ')}`.trim(),
           ...(capHints.length > 0 ? { hint: capHints.join(' ') } : {}),
         });
+        let folders: Awaited<ReturnType<MailBackend['listFolders']>> | undefined;
         try {
-          const folders = await backend.listFolders();
-          const map = mapSpecialFolders(folders);
-          const roles = ['drafts', 'sent', 'trash', 'junk', 'archive'] as const;
-          const mapping = roles.map((r) => `${r}=${map[r] ?? '?'}`).join(', ');
-          const listed = folders.slice(0, 40).map((f) => f.path);
-          const more = folders.length > listed.length ? ', …' : '';
-          const detail = `${t('doctor.folders.mapping', lang)}: ${mapping} | ${t('doctor.folders.all', lang)}: ${listed.join(', ')}${more}`;
-          const missingRoles = (['drafts', 'sent', 'trash'] as const).filter((r) => !map[r]);
-          steps.push({
-            id: 'folders',
-            status: missingRoles.length === 0 ? 'ok' : 'warn',
-            title: t('doctor.folders.ok', lang, { count: folders.length }),
-            detail,
-            ...(missingRoles.length > 0
-              ? { hint: t('doctor.folders.hint', lang, { missing: missingRoles.join(', ') }) }
-              : {}),
-          });
+          folders = await backend.listFolders();
         } catch (err) {
           const e = classifyError(err);
           steps.push({
@@ -487,6 +476,7 @@ export async function runDoctor(
             hint: categoryHint(e, lang),
           });
         }
+        if (folders !== undefined) steps.push(await foldersStep(backend, folders, account, lang));
       }
     } finally {
       await backend.close().catch(() => undefined);
@@ -529,13 +519,100 @@ export async function runDoctor(
   return finish();
 }
 
+const ROLE_ENV: Record<SpecialRole, string> = {
+  drafts: 'MPW_FOLDER_DRAFTS',
+  sent: 'MPW_FOLDER_SENT',
+  trash: 'MPW_FOLDER_TRASH',
+  junk: 'MPW_FOLDER_JUNK',
+  archive: 'MPW_FOLDER_ARCHIVE',
+};
+
+function candidateText(c: SpecialDetail['candidates'][number], lang: Lang): string {
+  return c.newest !== undefined
+    ? t('doctor.folders.candidate_dated', lang, {
+        path: c.path,
+        count: c.messages,
+        newest: c.newest.slice(0, 16).replace('T', ' '),
+      })
+    : t('doctor.folders.candidate', lang, { path: c.path, count: c.messages });
+}
+
+/** Folders step: special-folder resolution (chosen folder, reason, duplicates) plus the folder list. */
+async function foldersStep(
+  backend: MailBackend,
+  folders: Awaited<ReturnType<MailBackend['listFolders']>>,
+  account: AccountConfig,
+  lang: Lang,
+): Promise<DoctorStep> {
+  const listed = folders.slice(0, 40).map((f) => f.path);
+  const more = folders.length > listed.length ? ', …' : '';
+  const title = t('doctor.folders.ok', lang, { count: folders.length });
+  let resolution;
+  try {
+    resolution = await resolveSpecialFolders(backend, folders, account.folders.special ?? {}, {
+      isAllowed: (path) => isFolderAllowed(account, path),
+    });
+  } catch (err) {
+    const e = classifyError(err);
+    return {
+      id: 'folders',
+      status: 'fail',
+      title: t('doctor.folders.override_fail', lang),
+      detail: e.message,
+      hint: e.hint ?? categoryHint(e, lang),
+    };
+  }
+  const { mapping, details } = resolution;
+  const mapText = SPECIAL_ROLES.map((r) => {
+    const d = details[r];
+    return d ? `${r}=${d.chosen} (${t(`doctor.folders.reason.${d.reason}`, lang)})` : `${r}=?`;
+  }).join(', ');
+  const lines = [
+    `${t('doctor.folders.mapping', lang)}: ${mapText} | ${t('doctor.folders.all', lang)}: ${listed.join(', ')}${more}`,
+  ];
+  const ambiguous: SpecialRole[] = [];
+  for (const role of SPECIAL_ROLES) {
+    const d = details[role];
+    if (!d || d.candidates.length < 2) continue;
+    lines.push(
+      t('doctor.folders.candidates', lang, {
+        role,
+        chosen: d.chosen,
+        list: d.candidates.map((c) => candidateText(c, lang)).join('; '),
+      }),
+    );
+    if (d.reason !== 'override' && d.reason !== 'special-use') ambiguous.push(role);
+  }
+  const missingRoles = (['drafts', 'sent', 'trash'] as const).filter((r) => !mapping[r]);
+  const hints: string[] = [];
+  if (missingRoles.length > 0) {
+    hints.push(t('doctor.folders.hint', lang, { missing: missingRoles.join(', ') }));
+  }
+  if (ambiguous.length > 0) {
+    hints.push(
+      t('doctor.folders.hint_multi', lang, {
+        roles: ambiguous.join(', '),
+        example: `${ROLE_ENV[ambiguous[0] ?? 'sent']}=<folder>`,
+        key: `folders.special.${ambiguous[0] ?? 'sent'}`,
+      }),
+    );
+  }
+  return {
+    id: 'folders',
+    status: missingRoles.length === 0 ? 'ok' : 'warn',
+    title,
+    detail: lines.join('\n'),
+    ...(hints.length > 0 ? { hint: hints.join(' ') } : {}),
+  };
+}
+
 const SYMBOL: Record<StepStatus, string> = { ok: '✓', fail: '✗', warn: '!', skip: '-' };
 
 export function formatDoctor(steps: DoctorStep[], lang: Lang): string {
   const lines: string[] = [];
   for (const s of steps) {
     lines.push(`${SYMBOL[s.status]} ${s.title}`);
-    if (s.detail) lines.push(`    ${s.detail}`);
+    if (s.detail) lines.push(...s.detail.split('\n').map((l) => `    ${l}`));
     if (s.hint) lines.push(`    ${t('doctor.hint_prefix', lang)} ${s.hint}`);
   }
   const failed = steps.filter((s) => s.status === 'fail').length;

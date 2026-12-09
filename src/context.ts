@@ -8,7 +8,8 @@ import { MpwError } from './errors.js';
 import { Outbox } from './outbox/outbox.js';
 import { log } from './log.js';
 import { resolveEndpoints } from './providers/detect.js';
-import { RateLimiter } from './security/policy.js';
+import { RateLimiter, isFolderAllowed } from './security/policy.js';
+import { resolveSpecialFolders, type SpecialResolution } from './backend/special-resolve.js';
 
 /** What `request_send` needs from the outbox. The real `Outbox` (src/outbox/outbox.ts) satisfies it. */
 export interface OutboxRequestInput {
@@ -45,6 +46,12 @@ export interface ToolContext {
    * Authentication-Results headers come from the account's own mail server.
    */
   endpointHost?(accountId: string): string | undefined;
+  /**
+   * Active special folders (Drafts/Sent/Trash/Junk/Archive) of the account, resolved once per server lifetime
+   * (config overrides > SPECIAL-USE > most recent among duplicates, see backend/special-resolve.ts). Optional so
+   * test stubs need not provide it; tools go through `specialFoldersOf` in tools/shared.ts.
+   */
+  specialFolders?(accountId: string): Promise<SpecialResolution>;
   /** Mini doctor; optional. */
   accountStatus?(accountId: string): Promise<unknown>;
   /** Closes every backend connection that was opened. Safe to call more than once. */
@@ -142,6 +149,7 @@ export async function buildContext(opts: BuildContextOptions): Promise<ToolConte
   const closeAll = async (): Promise<void> => {
     const pending = [...backends.values()];
     backends.clear();
+    specials.clear();
     await Promise.all(
       pending.map(async (p) => {
         try {
@@ -155,6 +163,27 @@ export async function buildContext(opts: BuildContextOptions): Promise<ToolConte
     );
   };
 
+  const specials = new Map<string, Promise<SpecialResolution>>();
+  const specialFolders = (accountId: string): Promise<SpecialResolution> => {
+    const acc = account(accountId);
+    let pending = specials.get(accountId);
+    if (!pending) {
+      pending = (async () => {
+        const backend = await getBackend(accountId);
+        const folders = await backend.listFolders();
+        return resolveSpecialFolders(backend, folders, acc.folders.special ?? {}, {
+          isAllowed: (path) => isFolderAllowed(acc, path),
+        });
+      })();
+      specials.set(accountId, pending);
+      // A failed resolution (connection, bad override) must not be cached forever.
+      pending.catch(() => {
+        if (specials.get(accountId) === pending) specials.delete(accountId);
+      });
+    }
+    return pending;
+  };
+
   const endpointHost = (accountId: string): string | undefined => endpointHosts.get(accountId);
 
   return {
@@ -166,6 +195,7 @@ export async function buildContext(opts: BuildContextOptions): Promise<ToolConte
     audit,
     rateLimiter,
     endpointHost,
+    specialFolders,
     closeAll,
   };
 }

@@ -1,9 +1,8 @@
 import { z } from 'zod';
-import { mapSpecialFolders } from '../backend/special-folders.js';
 import { MpwError } from '../errors.js';
 import { assertFolderAllowed } from '../security/policy.js';
 import { toolResult } from './result.js';
-import { messageIdsArg, prepareGroups, resolveBulkRefs } from './shared.js';
+import { messageIdsArg, prepareGroups, resolveBulkRefs, specialFoldersOf } from './shared.js';
 import type { ToolDefinition } from './index.js';
 
 const inputSchema = { ids: messageIdsArg };
@@ -23,7 +22,7 @@ export const trashMessagesTool: ToolDefinition = {
     const account = ctx.account(accountId);
     const backend = await ctx.getBackend(accountId);
 
-    const trash = mapSpecialFolders(await backend.listFolders()).trash;
+    const trash = (await specialFoldersOf(ctx, accountId, backend)).mapping.trash;
     if (trash === undefined) {
       throw new MpwError('not_found', 'No Trash folder was found in this mailbox, so nothing was moved.', {
         hint: 'Create a folder named "Trash" (or mark one with the \\Trash attribute) in the webmail, or ask the user to delete the messages themselves.',

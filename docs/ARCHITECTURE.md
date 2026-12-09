@@ -46,7 +46,8 @@ src/
     imap.ts             ImapBackend (imapflow)
     smtp.ts             SmtpSender (nodemailer), buildRfc822()
     fake.ts             FakeBackend (in-memory, tests)
-    special-folders.ts  mapSpecialFolders()
+    special-folders.ts  mapSpecialFolders(), findSpecialCandidates()
+    special-resolve.ts  resolveSpecialFolders() (active folder among duplicates, see DECISIONS)
   security/
     sanitize.ts         htmlToSafeText(), stripInvisible()
     fence.ts            fenceUntrusted()

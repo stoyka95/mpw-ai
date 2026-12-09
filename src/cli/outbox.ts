@@ -4,7 +4,7 @@ import { ReadStream, WriteStream } from 'node:tty';
 import { AuditLog } from '../audit.js';
 import { ImapBackend } from '../backend/imap.js';
 import { buildRfc822, createSmtpSender, type OutgoingMessage } from '../backend/smtp.js';
-import { mapSpecialFolders } from '../backend/special-folders.js';
+import { resolveSpecialFolders } from '../backend/special-resolve.js';
 import { loadConfig } from '../config/loader.js';
 import { auditPath, outboxDir } from '../config/paths.js';
 import type { Limits } from '../config/schema.js';
@@ -14,7 +14,7 @@ import { t, type Lang } from '../i18n.js';
 import { approveEntry, type ApproveDeps } from '../outbox/approve.js';
 import { Outbox, type OutboxEntry } from '../outbox/outbox.js';
 import { resolveEndpoints } from '../providers/detect.js';
-import { hasPermission } from '../security/policy.js';
+import { assertFolderAllowed, hasPermission, isFolderAllowed } from '../security/policy.js';
 import { stripInvisible } from '../security/sanitize.js';
 import { UsageError, type Io } from './io.js';
 
@@ -250,8 +250,15 @@ async function realSender(entry: OutboxEntry): Promise<{
         insecureTls: account.insecureTls,
       });
       try {
-        const sent = mapSpecialFolders(await backend.listFolders()).sent;
+        const resolution = await resolveSpecialFolders(
+          backend,
+          await backend.listFolders(),
+          account.folders.special ?? {},
+          { isAllowed: (path) => isFolderAllowed(account, path) },
+        );
+        const sent = resolution.mapping.sent;
         if (!sent) throw new MpwError('not_found', 'No Sent folder found; the sent copy was not saved.');
+        assertFolderAllowed(account, sent);
         await backend.append(sent, raw, ['\\Seen']);
       } finally {
         await backend.close().catch(() => undefined);

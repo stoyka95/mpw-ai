@@ -214,6 +214,28 @@ describe('loadConfig: file mode', () => {
     expect(err.message).toContain('trustedAuthservIds');
   });
 
+  it('MPW_FOLDER_* env vars fill folders.special', async () => {
+    const cfg = await loadConfig({
+      MPW_EMAIL: 'user@example.test',
+      MPW_FOLDER_SENT: ' Odeslane ',
+      MPW_FOLDER_TRASH: 'Kos',
+      MPW_FOLDER_DRAFTS: 'Koncepty',
+      MPW_FOLDER_JUNK: 'Spam',
+      MPW_FOLDER_ARCHIVE: 'Archive',
+    });
+    const folders = cfg.accounts['default']?.folders;
+    expect(folders?.special).toEqual({
+      drafts: 'Koncepty',
+      sent: 'Odeslane',
+      trash: 'Kos',
+      junk: 'Spam',
+      archive: 'Archive',
+    });
+    expect(folders?.allow).toEqual(['*']);
+    const none = await loadConfig({ MPW_EMAIL: 'user@example.test' });
+    expect(none.accounts['default']?.folders.special).toBeUndefined();
+  });
+
   it('lists every schema issue with its path', async () => {
     const file = writeConfig('issues.json', {
       accounts: {

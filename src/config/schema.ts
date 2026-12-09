@@ -15,6 +15,15 @@ export interface AuthConfig {
   passwordCommand?: string | string[];
 }
 
+/** Explicit special-folder paths; they win over auto-detection (must exist on the server). */
+export interface SpecialFoldersConfig {
+  drafts?: string;
+  sent?: string;
+  trash?: string;
+  junk?: string;
+  archive?: string;
+}
+
 export interface AccountConfig {
   email: string;
   username?: string; // default = email
@@ -23,7 +32,7 @@ export interface AccountConfig {
   smtp?: Partial<Endpoint>;
   auth: AuthConfig;
   permissions: Permission[]; // default ['read']; 'read' is always implied
-  folders: { allow: string[]; deny: string[] };
+  folders: { allow: string[]; deny: string[]; special?: SpecialFoldersConfig };
   insecureTls: boolean; // default false
   allowedRecipientDomains?: string[];
   /**
@@ -107,10 +116,21 @@ const permissionsSchema = z
     return PERMISSIONS.filter((p) => set.has(p));
   });
 
+const specialFolderPath = z.string().trim().min(1).max(500);
+
+const specialFoldersSchema = z.strictObject({
+  drafts: specialFolderPath.optional(),
+  sent: specialFolderPath.optional(),
+  trash: specialFolderPath.optional(),
+  junk: specialFolderPath.optional(),
+  archive: specialFolderPath.optional(),
+});
+
 const foldersSchema = z
   .strictObject({
     allow: z.array(z.string().min(1)).default(['*']),
     deny: z.array(z.string().min(1)).default([]),
+    special: specialFoldersSchema.optional(),
   })
   .prefault({});
 
